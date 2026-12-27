@@ -1,0 +1,140 @@
+{
+  "app": {
+    "name": "Heretic Studio",
+    "version_label": "v{version}",
+    "mode_preview": "独立预览",
+    "mode_connected": "后端已连接 ({accel})"
+  },
+  "window": {
+    "minimize": "最小化",
+    "maximize": "最大化 / 还原",
+    "close": "关闭"
+  },
+  "nav": {
+    "quick": "快捷控制",
+    "lab": "Modifier & Scorer",
+    "trials": "Optuna 分析",
+    "config": "TOML / CLI / 日志",
+    "ecosystem": "生态与更新"
+  },
+  "nav_short": {
+    "quick": "快捷",
+    "lab": "引擎",
+    "trials": "分析",
+    "config": "TOML",
+    "ecosystem": "更新"
+  },
+  "header": {
+    "quick_title": "快捷控制",
+    "quick_sub": "在同一界面调整核心 Heretic v2.x 参数。",
+    "lab_title": "Modifier & Scorer 实验室",
+    "lab_sub": "配置 ARA / Abliteration 引擎与评估插件。",
+    "trials_title": "Optuna 分析与复现",
+    "trials_sub": "查看帕累托前沿预览并管理 reproduce.json 清单。",
+    "config_title": "TOML / CLI / 日志",
+    "config_sub": "生成 Heretic v2.x config.toml 并查看运行日志。",
+    "ecosystem_title": "生态与更新",
+    "ecosystem_sub": "查看版本同步、本地后端状态与工程标准。",
+    "run_sim": "运行模拟"
+  },
+  "theme": {
+    "light": "浅色",
+    "dark": "深色",
+    "system": "跟随系统",
+    "label": "主题"
+  },
+  "lang": {
+    "auto": "自动 (系统)",
+    "label": "语言"
+  },
+  "sidebar": {
+    "backend_status": "后端",
+    "branch": "分支",
+    "privacy_blur": "隐私模糊",
+    "status_preview": "预览",
+    "status_connected": "已连接"
+  },
+  "quick": {
+    "banner_preview": "当前为独立预览模式。在本地运行 gui/desktop.py 即可连接 heretic CLI 与实时 SSE 日志。",
+    "model_section": "目标模型与预设",
+    "schema_badge": "Heretic 2.x 架构",
+    "model_label": "Hugging Face 模型 ID 或本地路径",
+    "validate_btn": "验证路径",
+    "presets_label": "官方预设 (config.*.toml)",
+    "quant_title": "4 位量化 (bnb_4bit)",
+    "quant_desc": "降低显存占用（可能带来轻微精度折损）",
+    "modifier_title": "Modifier 引擎",
+    "modifier_desc": "ARA（默认）或 Abliteration",
+    "summary_title": "运行摘要与预估",
+    "status_idle": "空闲",
+    "status_running": "运行中（演示）",
+    "status_done": "已完成（演示）",
+    "kpi_trials": "Optuna 试验次数",
+    "kpi_scorers": "启用 Scorer",
+    "kpi_modifier": "Modifier",
+    "kpi_eta": "预计耗时 (4B/3090)",
+    "progress_ready": "就绪",
+    "btn_view_cli": "查看 CLI / 日志",
+    "btn_copy_cmd": "复制命令",
+    "compat_title": "Heretic v2.x 兼容性保护",
+    "compat_body": "Heretic v1.x 配置键与 v2.x 不兼容。本工具仅验证并生成 v2.x 插件架构 TOML。"
+  },
+  "updates": {
+    "title": "更新与上游同步",
+    "desc": "通过 HTTPS 安全检查 GitHub Releases，不会自动执行远程代码。",
+    "check_btn": "检查更新",
+    "checking": "检查中...",
+    "col_studio": "Studio GUI 版本",
+    "col_local_cli": "本地 heretic CLI",
+    "col_upstream": "上游 p-e-w/heretic",
+    "not_installed": "未安装",
+    "unverified": "未检查",
+    "manual_title": "手动安全更新命令"
+  },
+  "ecosystem": {
+    "backend_title": "本地后端桥接",
+    "backend_sub": "FastAPI · 仅限 127.0.0.1 · shell=False",
+    "probe_btn": "检查连接",
+    "blood_title": "anomalyco/blood CLI",
+    "blood_sub": "可选日志与清单工具",
+    "blood_desc": "ML 与安全核心基于 Python/PyTorch 及经审计的 cryptography，独立的 Blood CLI 工具（bjq、bgrep）仅作为可选高速检索辅助。",
+    "tokens_title": "设计令牌与标准",
+    "reduce_motion": "减少动态效果"
+  },
+  "actions": {
+    "copy": "复制",
+    "save": "保存",
+    "refresh": "刷新",
+    "dryrun": "试运行",
+    "clear": "清空",
+    "copied": "已复制 {item}",
+    "saved": "已保存 {item}"
+  },
+  "models": {
+    "title": "模型浏览器与显存指南",
+    "search_placeholder": "搜索 Hugging Face 模型（如 Qwen、Llama、Mistral）",
+    "sort_downloads": "下载最多",
+    "sort_likes": "点赞最多",
+    "gated_all": "全部权限",
+    "gated_open": "仅公开",
+    "gated_only": "仅需授权",
+    "tier_all": "全部显存档",
+    "tier_6_8": "6–8 GB 显存",
+    "tier_12": "12 GB 显存",
+    "tier_24": "24 GB 显存",
+    "offline_notice": "独立/离线模式：正在显示精选入门模型。连接本地后端即可使用实时 Hugging Face 搜索。",
+    "live_notice": "正在显示 Hugging Face API 实时结果（{count} 项）。",
+    "manual_toggle": "手动输入 owner/repo（高级）",
+    "selected_badge": "已选",
+    "select_btn": "使用模型",
+    "gated_badge": "需授权",
+    "open_badge": "公开",
+    "fit_comfortable": "充裕 (FP16)",
+    "fit_4bit": "建议 4 位",
+    "fit_too_large": "显存不足",
+    "fit_unknown": "大小未知",
+    "est_label": "预估 {fp16} GB FP16 · {q4} GB 4 位",
+    "empty_results": "没有符合筛选条件的模型。",
+    "loading": "正在搜索 Hugging Face..."
+  }
+}

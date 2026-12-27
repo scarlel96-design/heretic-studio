@@ -49,7 +49,9 @@ class TestI18nParityAndQA(unittest.TestCase):
         en_flat = _flatten_keys(en_raw)
         placeholder_re = re.compile(r"\{[a-zA-Z0-9_]+\}")
 
-        for locale_file in ("ko-KR.json", "ja.json"):
+        locale_files = sorted(f.name for f in locales_dir.glob("*.json") if f.name != "en.json")
+        self.assertGreaterEqual(len(locale_files), 7, f"Expected >=7 non-English locales, got {locale_files}")
+        for locale_file in locale_files:
             target_raw = json.loads((locales_dir / locale_file).read_text(encoding="utf-8"))
             target_flat = _flatten_keys(target_raw)
             missing = set(en_flat.keys()) - set(target_flat.keys())

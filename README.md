@@ -3,12 +3,12 @@
 # Heretic Studio
 
 **Intuitive, security-hardened cross-platform desktop GUI for [p-e-w/heretic](https://github.com/p-e-w/heretic) v2.x**  
-VRAM-aware Hugging Face model browser · Dark/Light/System themes · `ko-KR` / `en` / `ja` i18n
+VRAM-aware Hugging Face model browser · Dark/Light/System themes · **8 locales** (`en`, `ko-KR`, `ja`, `zh-CN`, `de`, `es`, `fr`, `pt-BR`)
 
 [![Version](https://img.shields.io/badge/version-v0.3.1-2563eb?style=flat-square)](https://github.com/scarlel96-design/heretic-studio)
 [![License](https://img.shields.io/badge/license-AGPL--3.0--or--later-16a34a?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square)](backend/requirements.txt)
-[![Languages](https://img.shields.io/badge/i18n-ko%20%C2%B7%20en%20%C2%B7%20ja-6366f1?style=flat-square)](locales/)
+[![Languages](https://img.shields.io/badge/i18n-8%20locales-6366f1?style=flat-square)](locales/)
 [![Status](https://img.shields.io/badge/status-Beta%20%2F%20Preview-d97706?style=flat-square)](#key-features--verification-status)
 
 [English](#why-heretic-studio) · [한국어](#-한국어-안내) · [Quickstart](#3-step-quickstart) · [Security](#security--privacy-summary) · [Issues](https://github.com/scarlel96-design/heretic-studio/issues)
@@ -21,8 +21,10 @@ Configuring `p-e-w/heretic` v2.x from the command line means memorizing TOML plu
 
 - **VRAM-Aware Hugging Face Model Browser**: 9 curated starter models across `6–8 GB`, `12 GB`, and `24 GB` tiers, plus a live HTTPS-only search proxy (`backend/hf_models.py`) with estimated FP16 / 4-bit VRAM fit badges.
 - **Unified Desktop Shell**: Frameless cross-platform launcher (`desktop.py` via `pywebview` with browser fallback) featuring consistent right-aligned Windows-style window controls (`—`, `□`, `×`).
-- **Accessible & Multilingual UI**: Light / Dark / System themes, `prefers-reduced-motion` support, responsive desktop & mobile layouts, and live `ko-KR` / `en` / `ja` switching backed by automated key/placeholder parity tests.
+- **Accessible & Multilingual UI (8 Locales)**: Light / Dark / System themes, `prefers-reduced-motion` support, responsive desktop & mobile layouts, and complete locale packs under `locales/` for **`en`**, **`ko-KR`**, **`ja`**, **`zh-CN`**, **`de`**, **`es`**, **`fr`**, and **`pt-BR`** backed by automated key/placeholder parity tests.
 - **Hardened Local Bridge**: Loopback-only FastAPI backend (`127.0.0.1`) with per-session Bearer auth, OS `keyring` + `Scrypt`/`AES-256-GCM` secret vault, `shell=False` execution, and SSE log redaction.
+
+> **Standalone HTML Sync Note**: The 5 new locale packs (`zh-CN`, `de`, `es`, `fr`, `pt-BR`) are committed and tested under `locales/`. If you run the standalone `heretic_studio.html` preview file offline, sync the `<option>` entries inside `#lang-select` when uploading the latest HTML.
 
 > **Screenshots Note**: Live UI screenshots are intentionally omitted until captured in a clean host environment outside the offline build sandbox. Contributions of Light, Dark, and Model Picker screenshots are welcome via pull request.
 
@@ -83,7 +85,7 @@ Opening `heretic_studio.html` directly in a modern browser activates **Standalon
 | Area | Details | Status |
 | --- | --- | --- |
 | **Backend API & Security Tests** | `py_compile` + `unittest` (`backend/test_backend.py`: 21/21 passing) | Verified (CI/Sandbox) |
-| **i18n Parity (`ko-KR`, `en`, `ja`)** | Exact key and `{placeholder}` parity across all 3 locales | Verified (Automated) |
+| **i18n Parity (8 Locales)** | Dynamic key & `{placeholder}` parity across `en`, `ko-KR`, `ja`, `zh-CN`, `de`, `es`, `fr`, `pt-BR` | Verified (Automated) |
 | **VRAM Fit Badges (Heuristic)** | `Comfortable (FP16)`, `4-bit Recommended`, `Too Large`, `Size Unknown` across `6–8 GB`, `12 GB`, `24 GB` tiers (`fp16 ≈ params_b × 2.4 GB`, `4-bit ≈ params_b × 0.75 + 1.0 GB`) | Verified (Unit Tested) |
 | **Responsive Layout & Controls** | Zero horizontal overflow across `1280×800`, `1440×900`, `1920×1080`, `390×844` × Light/Dark × `ko-KR`/`en`/`ja`; `prefers-reduced-motion`; right-aligned window controls | Verified (Headless Chromium) |
 | **Native `pywebview` & OS `keyring`** | Windows 11 / macOS Keychain / Linux SecretService & KWallet | Community Testing Needed ([Issue #1](https://github.com/scarlel96-design/heretic-studio/issues/1)) |
@@ -131,7 +133,7 @@ python3 -m unittest backend/test_backend.py -v
 
 ### 핵심 가치
 - **VRAM 기반 Hugging Face 모델 브라우저**: `6–8 GB`, `12 GB`, `24 GB` 구간별 추천 시작 모델 9종과 실시간 HTTPS 검색(FP16 / 4비트 추정 메모리 배지)으로 `owner/repo` ID를 외울 필요가 없습니다.
-- **크로스플랫폼 통합 창 & 다국어**: `pywebview` 기반 프레임리스 런처(우측 정렬 `—`, `□`, `×` 창 제어 버튼), 라이트/다크/시스템 테마, 한국어·영어·일본어 실시간 전환을 지원합니다.
+- **크로스플랫폼 통합 창 & 8개 언어 지원**: `pywebview` 기반 프레임리스 런처(우측 정렬 `—`, `□`, `×` 창 제어 버튼), 라이트/다크/시스템 테마, **`en`, `ko-KR`, `ja`, `zh-CN`, `de`, `es`, `fr`, `pt-BR`** 8개 로케일 팩(키·플레이스홀더 자동 검증)을 제공합니다.
 - **엄격한 로컬 보안**: `127.0.0.1` 전용 FastAPI, 세션 Bearer 토큰(`secrets.compare_digest`), DNS 리바인딩 방어(`Host` 검증), OS `keyring` 및 `Scrypt`+`AES-256-GCM`(`0o600`) 암호화 볼트, `shell=False` 실행, SSE 로그 내 토큰 마스킹을 적용했습니다.
 
 ### 3단계 빠른 시작
@@ -140,7 +142,7 @@ python3 -m unittest backend/test_backend.py -v
 3. **실제 GPU 실행 시 CLI 별도 설치**: `pip install -U heretic-llm` (GPU가 없어도 `heretic_studio.html`을 브라우저로 열어 스탠드얼론 프리뷰를 바로 확인할 수 있습니다.)
 
 ### 안내 및 기여 참여
-- `backend/test_backend.py` 단위/보안/i18n 테스트(21/21)와 Headless Chromium 반응형 레이아웃 검증(24조합, 가로 오버플로우 0건)은 통과했으나, **실제 GPU `heretic` 실행과 네이티브 OS `pywebview`·`keyring` 동작은 커뮤니티 검증이 필요합니다.**
+- `backend/test_backend.py` 단위/보안/i18n 테스트(21/21, 8개 로케일 동적 검증)와 Headless Chromium 반응형 레이아웃 검증(24조합, 가로 오버플로우 0건)은 통과했으나, **실제 GPU `heretic` 실행과 네이티브 OS `pywebview`·`keyring` 동작은 커뮤니티 검증이 필요합니다.**
 - 기여 가이드: [`CONTRIBUTING.md`](CONTRIBUTING.md) · OS별 검증: [Issue #1](https://github.com/scarlel96-design/heretic-studio/issues/1) · GPU E2E 체크리스트: [Issue #2](https://github.com/scarlel96-design/heretic-studio/issues/2)
 
 ## License & Attribution

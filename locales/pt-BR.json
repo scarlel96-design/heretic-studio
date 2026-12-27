@@ -1,0 +1,140 @@
+{
+  "app": {
+    "name": "Heretic Studio",
+    "version_label": "v{version}",
+    "mode_preview": "Prévia independente",
+    "mode_connected": "Backend conectado ({accel})"
+  },
+  "window": {
+    "minimize": "Minimizar",
+    "maximize": "Maximizar / Restaurar",
+    "close": "Fechar"
+  },
+  "nav": {
+    "quick": "Controle rápido",
+    "lab": "Modifier & Scorer",
+    "trials": "Análise Optuna",
+    "config": "TOML / CLI / Logs",
+    "ecosystem": "Ecossistema e atualizações"
+  },
+  "nav_short": {
+    "quick": "Rápido",
+    "lab": "Motor",
+    "trials": "Testes",
+    "config": "TOML",
+    "ecosystem": "Atualiz."
+  },
+  "header": {
+    "quick_title": "Controle rápido",
+    "quick_sub": "Ajuste os parâmetros principais do Heretic v2.x em uma só tela.",
+    "lab_title": "Laboratório de Modifier e Scorer",
+    "lab_sub": "Configure ARA / Abliteration e plugins de avaliação.",
+    "trials_title": "Análise Optuna e reprodução",
+    "trials_sub": "Prévia da fronteira de Pareto e manifesto reproduce.json.",
+    "config_title": "TOML / CLI / Logs",
+    "config_sub": "Gere config.toml para Heretic v2.x e acompanhe os logs.",
+    "ecosystem_title": "Ecossistema e atualizações",
+    "ecosystem_sub": "Sincronização de versões, status local e padrões.",
+    "run_sim": "Executar simulação"
+  },
+  "theme": {
+    "light": "Claro",
+    "dark": "Escuro",
+    "system": "Sistema",
+    "label": "Tema"
+  },
+  "lang": {
+    "auto": "Auto (Sistema)",
+    "label": "Idioma"
+  },
+  "sidebar": {
+    "backend_status": "Backend",
+    "branch": "Branch",
+    "privacy_blur": "Desfoque de privacidade",
+    "status_preview": "Prévia",
+    "status_connected": "Conectado"
+  },
+  "quick": {
+    "banner_preview": "Executando no modo de prévia independente. Inicie gui/desktop.py localmente para conectar a CLI heretic e os logs SSE ao vivo.",
+    "model_section": "Modelo alvo e predefinição",
+    "schema_badge": "Esquema Heretic 2.x",
+    "model_label": "ID de modelo do Hugging Face ou caminho local",
+    "validate_btn": "Validar",
+    "presets_label": "Predefinições oficiais (config.*.toml)",
+    "quant_title": "Quantização 4-bit (bnb_4bit)",
+    "quant_desc": "Menor uso de VRAM com leve perda de precisão",
+    "modifier_title": "Motor Modifier",
+    "modifier_desc": "ARA (padrão) ou Abliteration",
+    "summary_title": "Resumo e estimativa",
+    "status_idle": "Ocioso",
+    "status_running": "Executando (demo)",
+    "status_done": "Concluído (demo)",
+    "kpi_trials": "Testes Optuna",
+    "kpi_scorers": "Scorers ativos",
+    "kpi_modifier": "Modifier",
+    "kpi_eta": "Tempo est. (4B/3090)",
+    "progress_ready": "Pronto",
+    "btn_view_cli": "CLI / Logs",
+    "btn_copy_cmd": "Copiar comando",
+    "compat_title": "Proteção de compatibilidade Heretic v2.x",
+    "compat_body": "Chaves de configuração do Heretic v1.x são incompatíveis com v2.x. Este estúdio valida e gera apenas TOML do esquema v2.x."
+  },
+  "updates": {
+    "title": "Atualizações e sincronização",
+    "desc": "Verifica lançamentos no GitHub via HTTPS sem executar código remoto.",
+    "check_btn": "Verificar atualizações",
+    "checking": "Verificando...",
+    "col_studio": "Versão Studio GUI",
+    "col_local_cli": "CLI local heretic",
+    "col_upstream": "Upstream p-e-w/heretic",
+    "not_installed": "Não instalado",
+    "unverified": "Não verificado",
+    "manual_title": "Comandos de atualização manual"
+  },
+  "ecosystem": {
+    "backend_title": "Ponte backend local",
+    "backend_sub": "FastAPI · somente 127.0.0.1 · shell=False",
+    "probe_btn": "Verificar conexão",
+    "blood_title": "anomalyco/blood CLI",
+    "blood_sub": "Utilitários opcionais de logs e manifestos",
+    "blood_desc": "ML e segurança rodam em Python/PyTorch e cryptography auditado. Ferramentas Blood CLI (bjq, bgrep) são utilitários opcionais.",
+    "tokens_title": "Tokens de design e padrões",
+    "reduce_motion": "Reduzir movimento"
+  },
+  "actions": {
+    "copy": "Copiar",
+    "save": "Salvar",
+    "refresh": "Atualizar",
+    "dryrun": "Simulação",
+    "clear": "Limpar",
+    "copied": "{item} copiado",
+    "saved": "{item} salvo"
+  },
+  "models": {
+    "title": "Seletor de modelos e guia de VRAM",
+    "search_placeholder": "Buscar modelos no Hugging Face (ex.: Qwen, Llama, Mistral)",
+    "sort_downloads": "Mais baixados",
+    "sort_likes": "Mais curtidos",
+    "gated_all": "Todos os acessos",
+    "gated_open": "Somente abertos",
+    "gated_only": "Somente restritos",
+    "tier_all": "Todas as faixas",
+    "tier_6_8": "6–8 GB VRAM",
+    "tier_12": "12 GB VRAM",
+    "tier_24": "24 GB VRAM",
+    "offline_notice": "Modo independente/offline: exibindo modelos iniciais recomendados. Conecte o backend local para busca ao vivo no Hugging Face.",
+    "live_notice": "Exibindo resultados ao vivo da API do Hugging Face ({count}).",
+    "manual_toggle": "Digitar owner/repo manualmente (avançado)",
+    "selected_badge": "Selecionado",
+    "select_btn": "Usar modelo",
+    "gated_badge": "Restrito",
+    "open_badge": "Aberto",
+    "fit_comfortable": "Folgado (FP16)",
+    "fit_4bit": "4-bit recomendado",
+    "fit_too_large": "Muito grande",
+    "fit_unknown": "Tamanho desconhecido",
+    "est_label": "Est. {fp16} GB FP16 · {q4} GB 4-bit",
+    "empty_results": "Nenhum modelo corresponde ao filtro.",
+    "loading": "Buscando no Hugging Face..."
+  }
+}
