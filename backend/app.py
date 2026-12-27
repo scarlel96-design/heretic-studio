@@ -19,7 +19,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import APP_VERSION
@@ -295,6 +295,12 @@ def serve_locale(locale_file: str) -> FileResponse:
     if not target.exists():
         raise HTTPException(status_code=404, detail="Locale file not found.")
     return FileResponse(target, media_type="application/json; charset=utf-8")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    """Browsers request this on their own. 204 keeps the console free of a 404."""
+    return Response(status_code=204)
 
 
 @app.get("/")

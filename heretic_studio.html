@@ -1484,6 +1484,7 @@
       trials: [],
       selectedTrialId: null,
       backendConnected: false,
+      accelerator: 'n/a',
       maximized: false,
       modelTier: 'all',
       modelQuery: '',
@@ -1595,6 +1596,7 @@
       document.getElementById('theme-btn-label').textContent = t('theme.' + state.themePref);
       document.getElementById('page-title').textContent = t('header.' + state.view + '_title');
       document.getElementById('page-subtitle').textContent = t('header.' + state.view + '_sub');
+      refreshConnectedLabels();
     }
 
     function showToast(msg) {
@@ -1834,6 +1836,19 @@
       renderModelPicker();
     }
 
+    function refreshConnectedLabels() {
+      if (!state.backendConnected) return;
+      const conn = document.getElementById('titlebar-conn-text');
+      if (conn) {
+        conn.removeAttribute('data-i18n');
+        conn.textContent = t('app.mode_connected', { accel: state.accelerator || 'n/a' });
+      }
+      const badge = document.getElementById('sidebar-backend-badge');
+      if (badge) {
+        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span>${esc(t('sidebar.status_connected'))}</span>`;
+      }
+    }
+
     async function probeBackend(manual = false) {
       const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
       if (!isLocal && !manual) return;
@@ -1846,9 +1861,9 @@
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const d = await r.json();
         state.backendConnected = true;
+        state.accelerator = d.accelerator || 'n/a';
         document.getElementById('titlebar-conn-dot').className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
-        document.getElementById('titlebar-conn-text').textContent = t('app.mode_connected', { accel: d.accelerator });
-        document.getElementById('sidebar-backend-badge').innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span>${esc(t('sidebar.status_connected'))}</span>`;
+        refreshConnectedLabels();
         document.getElementById('env-details').textContent = `Python ${d.python_version} | PyTorch: ${d.torch_version || 'N/A'} | ${d.accelerator}`;
       } catch (e) {
         state.backendConnected = false;

@@ -15,6 +15,26 @@ VRAM-aware Hugging Face model browser · Dark/Light/System themes · **8 locales
 
 </div>
 
+## Screenshots
+
+Captured from the local `127.0.0.1` server (`scripts/capture_screenshots.py`).
+
+<p align="center">
+  <img src="docs/screenshots/01_desktop_light_ko.png" alt="Desktop, light theme, Korean" width="780">
+</p>
+<p align="center">
+  <img src="docs/screenshots/02_desktop_dark_ko.png" alt="Desktop, dark theme, Korean" width="780">
+</p>
+<p align="center">
+  <img src="docs/screenshots/03_desktop_models_picker.png" alt="Hugging Face model picker" width="780">
+</p>
+<p align="center">
+  <img src="docs/screenshots/05_desktop_dark_en.png" alt="Desktop, dark theme, English" width="780">
+</p>
+<p align="center">
+  <img src="docs/screenshots/04_mobile_light_ko.png" alt="Mobile, light theme, Korean" width="320">
+</p>
+
 ## Why Heretic Studio?
 
 Configuring `p-e-w/heretic` v2.x from the command line means memorizing TOML plugin keys, model repository IDs, and VRAM limits. Heretic Studio wraps that workflow in a clean, local-first desktop interface without sacrificing transparency or security:
@@ -25,8 +45,6 @@ Configuring `p-e-w/heretic` v2.x from the command line means memorizing TOML plu
 - **Hardened Local Bridge**: Loopback-only FastAPI backend (`127.0.0.1`) with per-session Bearer auth, OS `keyring` + `Scrypt`/`AES-256-GCM` secret vault, `shell=False` execution, and SSE log redaction.
 
 > **Standalone HTML Sync Note**: The 5 new locale packs (`zh-CN`, `de`, `es`, `fr`, `pt-BR`) are committed and tested under `locales/`. If you run the standalone `heretic_studio.html` preview file offline, sync the `<option>` entries inside `#lang-select` when uploading the latest HTML.
-
-> **Screenshots Note**: Live UI screenshots are intentionally omitted until captured in a clean host environment outside the offline build sandbox. Contributions of Light, Dark, and Model Picker screenshots are welcome via pull request.
 
 ## Architecture
 
@@ -78,7 +96,7 @@ pip install -U heretic-llm
 
 Opening `heretic_studio.html` directly in a modern browser activates **Standalone Preview Mode** immediately—no GPU or `heretic-llm` installation is required to explore controls, curated starter models, themes, and TOML generation.
 
-> **Repository Sync Note**: If `heretic_studio.html` (`v0.3.1`, SHA-256: `a0af33f8ba220e98f9fd22525394a8110e9b547abe4a3b46792c5c0ccc1e0142`) is not yet present in your checkout, upload/place the standalone HTML file in the repository root alongside `desktop.py`.
+> **Repository Sync Note**: `heretic_studio.html` (v0.3.1) is in the repository root next to `desktop.py`. SHA-256 of the committed file is `0e8015c49ab5988f35ca7d59931d3e9939af6662cba36bacbbf4a41749165853`.
 
 ## Key Features & Verification Status
 
@@ -114,7 +132,7 @@ Heretic Studio tracks upstream [p-e-w/heretic](https://github.com/p-e-w/heretic)
 
 - [ ] Complete OS `pywebview` / `keyring` matrix ([Issue #1](https://github.com/scarlel96-design/heretic-studio/issues/1))
 - [ ] Complete real GPU `heretic` v2.x E2E run checklist ([Issue #2](https://github.com/scarlel96-design/heretic-studio/issues/2))
-- [ ] Add verified Light / Dark / Model Picker screenshots under `docs/screenshots/`
+- [x] Add verified Light / Dark / Model Picker screenshots under `docs/screenshots/`
 - [ ] Add `.github/workflows/upstream-heretic-check.yml` manually to open weekly upstream release review issues
 - [ ] Publish tagged `v0.3.1` GitHub Release with SHA-256 checksums
 
