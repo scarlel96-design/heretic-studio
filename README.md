@@ -1,120 +1,149 @@
-# Heretic Studio (`v0.3.1`)
+<div align="center">
 
-> Intuitive, security-hardened cross-platform desktop GUI for [p-e-w/heretic](https://github.com/p-e-w/heretic) v2.x — with a VRAM-aware Hugging Face model browser, Dark/Light/System themes, and Korean/English/Japanese i18n.
->
-> **[p-e-w/heretic](https://github.com/p-e-w/heretic) v2.x를 위한 직관적이고 안전한 크로스플랫폼 데스크톱 GUI** — VRAM 기반 Hugging Face 모델 브라우저, 라이트/다크/시스템 테마, 한국어·영어·일본어 다국어 지원.
+# Heretic Studio
 
-## 3-Step Quickstart / 빠른 시작
+**Intuitive, security-hardened cross-platform desktop GUI for [p-e-w/heretic](https://github.com/p-e-w/heretic) v2.x**  
+VRAM-aware Hugging Face model browser · Dark/Light/System themes · `ko-KR` / `en` / `ja` i18n
 
-```bash
-# 1. Clone this repository
+[![Version](https://img.shields.io/badge/version-v0.3.1-2563eb?style=flat-square)](https://github.com/scarlel96-design/heretic-studio)
+[![License](https://img.shields.io/badge/license-AGPL--3.0--or--later-16a34a?style=flat-square)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square)](backend/requirements.txt)
+[![Languages](https://img.shields.io/badge/i18n-ko%20%C2%B7%20en%20%C2%B7%20ja-6366f1?style=flat-square)](locales/)
+[![Status](https://img.shields.io/badge/status-Beta%20%2F%20Preview-d97706?style=flat-square)](#key-features--verification-status)
+
+[English](#why-heretic-studio) · [한국어](#-한국어-안내) · [Quickstart](#3-step-quickstart) · [Security](#security--privacy-summary) · [Issues](https://github.com/scarlel96-design/heretic-studio/issues)
+
+</div>
+
+## Why Heretic Studio?
+
+Configuring `p-e-w/heretic` v2.x from the command line means memorizing TOML plugin keys, model repository IDs, and VRAM limits. Heretic Studio wraps that workflow in a clean, local-first desktop interface without sacrificing transparency or security:
+
+- **VRAM-Aware Hugging Face Model Browser**: 9 curated starter models across `6–8 GB`, `12 GB`, and `24 GB` tiers, plus a live HTTPS-only search proxy (`backend/hf_models.py`) with estimated FP16 / 4-bit VRAM fit badges.
+- **Unified Desktop Shell**: Frameless cross-platform launcher (`desktop.py` via `pywebview` with browser fallback) featuring consistent right-aligned Windows-style window controls (`—`, `□`, `×`).
+- **Accessible & Multilingual UI**: Light / Dark / System themes, `prefers-reduced-motion` support, responsive desktop & mobile layouts, and live `ko-KR` / `en` / `ja` switching backed by automated key/placeholder parity tests.
+- **Hardened Local Bridge**: Loopback-only FastAPI backend (`127.0.0.1`) with per-session Bearer auth, OS `keyring` + `Scrypt`/`AES-256-GCM` secret vault, `shell=False` execution, and SSE log redaction.
+
+> **Screenshots Note**: Live UI screenshots are intentionally omitted until captured in a clean host environment outside the offline build sandbox. Contributions of Light, Dark, and Model Picker screenshots are welcome via pull request.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI["UI (heretic_studio.html)<br/>i18n · Themes · Model Picker"]
+  Bridge["pywebview WindowAPI<br/>or Localhost FastAPI<br/>(127.0.0.1 + Bearer Token)"]
+  HF["HF Hub API Proxy<br/>(HTTPS · 1 MiB cap · TTL cache)"]
+  Vault["SecretVault<br/>(OS Keyring / Scrypt + AES-256-GCM)"]
+  CLI["heretic CLI (v2.x)<br/>(subprocess argv · shell=False)"]
+
+  UI <-->|"IPC / Local HTTP + SSE"| Bridge
+  Bridge <-->|"GET /api/models/*"| HF
+  Bridge <-->|"Internal token read"| Vault
+  Bridge <-->|"HERETIC_CONFIG_FILE (0o600)"| CLI
+```
+
+## 3-Step Quickstart
+
+### Windows (PowerShell)
+
+```powershell
+# 1. Clone the repository
 git clone https://github.com/scarlel96-design/heretic-studio.git
 cd heretic-studio
 
-# 2. Launch (auto-creates .venv and prompts before installing backend/requirements.txt)
-chmod +x run_desktop.sh && ./run_desktop.sh   # macOS / Linux
-# OR on Windows: run_desktop.bat
+# 2. Run the launcher (creates .venv and prompts before installing backend/requirements.txt)
+.\run_desktop.bat
 
-# 3. Install Heretic v2.x CLI separately when ready for real GPU runs
+# 3. Install upstream Heretic v2.x CLI separately when ready for real GPU runs
 pip install -U heretic-llm
 ```
 
-> **Preview vs. Real GPU Execution / 프리뷰 vs. 실제 GPU 실행 안내**
-> - Standalone/preview mode opens immediately without a GPU or `heretic-llm` installed.
-> - Real model modification requires Python `3.10+`, PyTorch `2.6+`, a compatible GPU, and `pip install -U heretic-llm`.
-> - Heretic v1.x TOML config keys (`good_prompts`, `bad_prompts`, `refusal_markers`, etc.) are **incompatible** with v2.x and are automatically flagged.
+### macOS / Linux
 
-## VRAM Compatibility Badge Guide / VRAM 호환 배지 안내
+```bash
+# 1. Clone the repository
+git clone https://github.com/scarlel96-design/heretic-studio.git
+cd heretic-studio
 
-Estimates are heuristic guidelines derived from model parameter count (`fp16 ≈ params_b × 2.4 GB`, `4-bit ≈ params_b × 0.75 + 1.0 GB`):
+# 2. Run the launcher (creates .venv and prompts before installing backend/requirements.txt)
+chmod +x run_desktop.sh && ./run_desktop.sh
 
-| Badge | Meaning | Recommended Setting |
+# 3. Install upstream Heretic v2.x CLI separately when ready for real GPU runs
+pip install -U heretic-llm
+```
+
+### Standalone Preview Mode
+
+Opening `heretic_studio.html` directly in a modern browser activates **Standalone Preview Mode** immediately—no GPU or `heretic-llm` installation is required to explore controls, curated starter models, themes, and TOML generation.
+
+> **Repository Sync Note**: If `heretic_studio.html` (`v0.3.1`, SHA-256: `a0af33f8ba220e98f9fd22525394a8110e9b547abe4a3b46792c5c0ccc1e0142`) is not yet present in your checkout, upload/place the standalone HTML file in the repository root alongside `desktop.py`.
+
+## Key Features & Verification Status
+
+| Area | Details | Status |
 | --- | --- | --- |
-| `Comfortable (FP16)` / `여유 (FP16)` | Estimated FP16 fits within 85% of detected VRAM budget | Default (`quantization = "none"`) |
-| `4-bit Recommended` / `4비트 권장` | Estimated 4-bit fits, FP16 may exceed VRAM | Enable `bnb_4bit` quantization |
-| `Too Large` / `용량 초과` | Even 4-bit estimate exceeds detected VRAM budget | Choose a smaller tier model (`6–8 GB` / `12 GB`) |
-| `Size Unknown` / `크기 미확인` | Parameter count could not be inferred from ID/tags | Check model card manually |
+| **Backend API & Security Tests** | `py_compile` + `unittest` (`backend/test_backend.py`: 21/21 passing) | Verified (CI/Sandbox) |
+| **i18n Parity (`ko-KR`, `en`, `ja`)** | Exact key and `{placeholder}` parity across all 3 locales | Verified (Automated) |
+| **VRAM Fit Badges (Heuristic)** | `Comfortable (FP16)`, `4-bit Recommended`, `Too Large`, `Size Unknown` across `6–8 GB`, `12 GB`, `24 GB` tiers (`fp16 ≈ params_b × 2.4 GB`, `4-bit ≈ params_b × 0.75 + 1.0 GB`) | Verified (Unit Tested) |
+| **Responsive Layout & Controls** | Zero horizontal overflow across `1280×800`, `1440×900`, `1920×1080`, `390×844` × Light/Dark × `ko-KR`/`en`/`ja`; `prefers-reduced-motion`; right-aligned window controls | Verified (Headless Chromium) |
+| **Native `pywebview` & OS `keyring`** | Windows 11 / macOS Keychain / Linux SecretService & KWallet | Community Testing Needed ([Issue #1](https://github.com/scarlel96-design/heretic-studio/issues/1)) |
+| **Live GPU `heretic` v2.x CLI Run** | Real VRAM peak comparison (`none` vs `bnb_4bit`), SSE streaming, cancellation, `reproduce.latest.json` | Community Testing Needed ([Issue #2](https://github.com/scarlel96-design/heretic-studio/issues/2)) |
 
-## Key Features / 주요 기능
+> **v1.x Compatibility Guard**: Heretic `v1.x` config keys (`good_prompts`, `bad_prompts`, `refusal_markers`, etc.) are incompatible with `v2.x`. The validator flags them automatically and generates `v2.x` plugin schema TOML only.
 
-- **VRAM-Aware Hugging Face Model Browser (`backend/hf_models.py`)**: 9 curated starter models across `6–8 GB`, `12 GB`, and `24 GB` tiers plus live HTTPS-only search (`follow_redirects=False`, 6s timeout, 1 MiB response cap, 300s TTL cache, graceful offline fallback).
-- **Multi-language i18n (`locales/`)**: `ko-KR`, `en`, and `ja` with exact key/placeholder parity verified by unit tests (`word-break: keep-all`, live switching).
-- **Theme & Window Controls**: Light / Dark / System theme support, `prefers-reduced-motion` CSS rules, and unified right-aligned Windows-style window controls (`—`, `□`, `×`) via `desktop.py` (`pywebview` with graceful browser fallback).
-- **Automated Launcher**: `run_desktop.bat` / `run_desktop.sh` create `.venv` automatically and prompt before installing `backend/requirements.txt`.
+## Security & Privacy Summary
 
-## Security Posture / 보안 설계 요약
+Full details are documented in [`SECURITY.md`](SECURITY.md).
 
-See [`SECURITY.md`](SECURITY.md) for full details:
+| Control | Implementation |
+| --- | --- |
+| **Network Exposure** | Binds strictly to `127.0.0.1` (never `0.0.0.0`) |
+| **DNS Rebinding & CORS** | `HostValidationMiddleware` rejects non-loopback `Host` headers; narrow localhost CORS (`allow_credentials=False`) |
+| **Authentication** | Ephemeral per-session Bearer token (`secrets.token_urlsafe(32)`) checked with `secrets.compare_digest` |
+| **HTTP Security Headers** | `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` |
+| **Secret Storage at Rest** | Primary OS `keyring`; fallback `EncryptedFileVault` using audited `cryptography` (`Scrypt` KDF + `AES-256-GCM`, random salt/nonce, atomic `0o600` POSIX write) |
+| **Subprocess & Path Safety** | Strict `argv` execution with `shell=False` only; `resolve_safe_path()` blocks path traversal |
+| **Log Redaction** | SSE streams and log buffers mask `hf_...`, `ghp_...`, `github_pat_...`, and `Authorization: Bearer ...` |
+| **Remote API Safety** | HTTPS-only GitHub/HF calls with `follow_redirects=False`, timeouts, `1 MiB` response cap, TTL caching |
 
-- **Loopback-only API**: FastAPI binds strictly to `127.0.0.1` (never `0.0.0.0`).
-- **Session Bearer Auth**: Mutating and sensitive endpoints require an ephemeral `secrets.token_urlsafe(32)` token verified with `secrets.compare_digest`.
-- **Anti DNS Rebinding & Headers**: `HostValidationMiddleware`, narrow localhost CORS (`allow_credentials=False`), CSP, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
-- **Encrypted Secret Storage (`backend/vault.py`)**: Primary OS `keyring` storage with audited `cryptography` (`Scrypt` KDF + `AES-256-GCM`, random salt/nonce, `0o600` POSIX permissions) fallback. Zero plaintext tokens in JSON, TOML, or `localStorage`.
-- **Subprocess & Log Safety**: Strict `argv` execution with `shell=False` only, path-traversal guard (`resolve_safe_path`), and secret redaction (`hf_...`, `ghp_...`, `github_pat_...`, `Authorization: Bearer ...`) in SSE logs.
+## Upstream Update Strategy & Roadmap
 
-## Tests & Verification / 테스트 실행
+Heretic Studio tracks upstream [p-e-w/heretic](https://github.com/p-e-w/heretic) **v2.x** releases over HTTPS via `backend/updater.py` and displays **Studio GUI**, **local `heretic` CLI**, and **upstream latest release** versions side by side. Breaking upstream releases are **never blindly auto-merged**; review schema changes manually before updating.
+
+- [ ] Complete OS `pywebview` / `keyring` matrix ([Issue #1](https://github.com/scarlel96-design/heretic-studio/issues/1))
+- [ ] Complete real GPU `heretic` v2.x E2E run checklist ([Issue #2](https://github.com/scarlel96-design/heretic-studio/issues/2))
+- [ ] Add verified Light / Dark / Model Picker screenshots under `docs/screenshots/`
+- [ ] Add `.github/workflows/upstream-heretic-check.yml` manually to open weekly upstream release review issues
+- [ ] Publish tagged `v0.3.1` GitHub Release with SHA-256 checksums
+
+### Running Tests Locally
 
 ```bash
 python3 -m py_compile desktop.py backend/*.py
 python3 -m unittest backend/test_backend.py -v
 ```
 
-## Optional GitHub Actions Workflow (Manual Add)
+---
 
-Because automated tokens commonly omit the `workflow` scope, add the snippet below manually to `.github/workflows/upstream-heretic-check.yml` to check weekly upstream `p-e-w/heretic` releases and open a review issue without blind auto-merging:
+## 🇰🇷 한국어 안내
 
-```yaml
-name: Check Upstream Heretic Releases
+**Heretic Studio**는 [p-e-w/heretic](https://github.com/p-e-w/heretic) v2.x CLI의 설정·모델 선택·실행 과정을 직관적이고 안전하게 다루기 위한 **로컬 전용 데스크톱 GUI**입니다.
 
-on:
-  schedule:
-    - cron: '0 1 * * 1'
-  workflow_dispatch:
+### 핵심 가치
+- **VRAM 기반 Hugging Face 모델 브라우저**: `6–8 GB`, `12 GB`, `24 GB` 구간별 추천 시작 모델 9종과 실시간 HTTPS 검색(FP16 / 4비트 추정 메모리 배지)으로 `owner/repo` ID를 외울 필요가 없습니다.
+- **크로스플랫폼 통합 창 & 다국어**: `pywebview` 기반 프레임리스 런처(우측 정렬 `—`, `□`, `×` 창 제어 버튼), 라이트/다크/시스템 테마, 한국어·영어·일본어 실시간 전환을 지원합니다.
+- **엄격한 로컬 보안**: `127.0.0.1` 전용 FastAPI, 세션 Bearer 토큰(`secrets.compare_digest`), DNS 리바인딩 방어(`Host` 검증), OS `keyring` 및 `Scrypt`+`AES-256-GCM`(`0o600`) 암호화 볼트, `shell=False` 실행, SSE 로그 내 토큰 마스킹을 적용했습니다.
 
-permissions:
-  issues: write
-  contents: read
+### 3단계 빠른 시작
+1. **저장소 복제**: `git clone https://github.com/scarlel96-design/heretic-studio.git && cd heretic-studio`
+2. **실행**: Windows는 `.\run_desktop.bat`, macOS/Linux는 `chmod +x run_desktop.sh && ./run_desktop.sh` 실행 (`.venv` 자동 생성 및 의존성 설치 확인)
+3. **실제 GPU 실행 시 CLI 별도 설치**: `pip install -U heretic-llm` (GPU가 없어도 `heretic_studio.html`을 브라우저로 열어 스탠드얼론 프리뷰를 바로 확인할 수 있습니다.)
 
-jobs:
-  check-upstream:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Query latest upstream p-e-w/heretic release
-        id: upstream
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          API_URL="https://api.github.com/repos/p-e-w/heretic/releases/latest"
-          HTTP_CODE=$(curl -sS -o /tmp/release.json -w "%{http_code}" -H "Accept: application/vnd.github+json" "$API_URL" || true)
-          if [ "$HTTP_CODE" = "200" ]; then
-            TAG=$(jq -r '.tag_name // empty' /tmp/release.json)
-            URL=$(jq -r '.html_url // empty' /tmp/release.json)
-            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-            echo "url=$URL" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=" >> "$GITHUB_OUTPUT"
-            echo "url=https://github.com/p-e-w/heretic/releases" >> "$GITHUB_OUTPUT"
-          fi
+### 안내 및 기여 참여
+- `backend/test_backend.py` 단위/보안/i18n 테스트(21/21)와 Headless Chromium 반응형 레이아웃 검증(24조합, 가로 오버플로우 0건)은 통과했으나, **실제 GPU `heretic` 실행과 네이티브 OS `pywebview`·`keyring` 동작은 커뮤니티 검증이 필요합니다.**
+- 기여 가이드: [`CONTRIBUTING.md`](CONTRIBUTING.md) · OS별 검증: [Issue #1](https://github.com/scarlel96-design/heretic-studio/issues/1) · GPU E2E 체크리스트: [Issue #2](https://github.com/scarlel96-design/heretic-studio/issues/2)
 
-      - name: Open review issue if new upstream release is detected
-        if: steps.upstream.outputs.tag != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
-          UPSTREAM_URL: ${{ steps.upstream.outputs.url }}
-        run: |
-          set -euo pipefail
-          TITLE="Upstream update available: p-e-w/heretic ${UPSTREAM_TAG}"
-          EXISTING=$(gh issue list --state all --search "\"${TITLE}\" in:title" --json number --jq 'length')
-          if [ "$EXISTING" -eq 0 ]; then
-            gh issue create \
-              --title "$TITLE" \
-              --body "A new upstream release was detected: [${UPSTREAM_TAG}](${UPSTREAM_URL}).\n\nPlease review schema/breaking changes manually before updating backend/ and cutting a compatible Heretic Studio release."
-          fi
-```
+## License & Attribution
 
-## License & Attribution / 라이선스 및 출처
-
-- Licensed under **AGPL-3.0-or-later** (`LICENSE`), matching upstream [p-e-w/heretic](https://github.com/p-e-w/heretic).
-- Heretic Studio does **not** vendor upstream `heretic` core Python code; `heretic-llm` is used strictly as an external CLI dependency.
+- Licensed under **AGPL-3.0-or-later** ([`LICENSE`](LICENSE)), matching upstream [p-e-w/heretic](https://github.com/p-e-w/heretic).
+- Heretic Studio does **not** vendor upstream `heretic` core Python source code; `heretic-llm` is invoked strictly as an external CLI dependency.
