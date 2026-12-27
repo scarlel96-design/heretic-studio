@@ -68,6 +68,7 @@ hf_model_browser = HFModelBrowser()
 
 MANIFEST_DIR = Path(os.environ.get("HERETIC_STUDIO_DATA_DIR", Path.home() / ".heretic_studio"))
 GUI_FILE = Path(__file__).resolve().parent.parent / "heretic_studio.html"
+LOCALES_DIR = Path(__file__).resolve().parent.parent / "locales"
 
 
 class SecretWriteRequest(BaseModel):
@@ -279,6 +280,21 @@ def search_hf_models(
         vram_override_gb=vram_gb,
         hf_token=hf_token,
     )
+
+
+@app.get("/locales/{locale_file}")
+def serve_locale(locale_file: str) -> FileResponse:
+    import re as _re
+
+    if not _re.fullmatch(r"[A-Za-z]{2}(-[A-Za-z]{2})?\.json", locale_file):
+        raise HTTPException(status_code=400, detail="Invalid locale filename.")
+    try:
+        target = resolve_safe_path(LOCALES_DIR, locale_file)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid locale path.") from exc
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Locale file not found.")
+    return FileResponse(target, media_type="application/json; charset=utf-8")
 
 
 @app.get("/")
