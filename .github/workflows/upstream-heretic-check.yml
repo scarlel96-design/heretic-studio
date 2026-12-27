@@ -1,0 +1,51 @@
+name: Check Upstream Heretic Releases
+
+on:
+  schedule:
+    # Check once a week on Monday 01:00 UTC
+    - cron: '0 1 * * 1'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Query latest upstream p-e-w/heretic release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          API_URL="https://api.github.com/repos/p-e-w/heretic/releases/latest"
+          HTTP_CODE=$(curl -sS -o /tmp/release.json -w "%{http_code}" -H "Accept: application/vnd.github+json" "$API_URL" || true)
+          if [ "$HTTP_CODE" = "200" ]; then
+            TAG=$(jq -r '.tag_name // empty' /tmp/release.json)
+            URL=$(jq -r '.html_url // empty' /tmp/release.json)
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "url=$URL" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            echo "url=https://github.com/p-e-w/heretic/releases" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open review issue if new upstream release is detected
+        if: steps.upstream.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
+          UPSTREAM_URL: ${{ steps.upstream.outputs.url }}
+        run: |
+          set -euo pipefail
+          TITLE="Upstream update available: p-e-w/heretic ${UPSTREAM_TAG}"
+          EXISTING=$(gh issue list --state all --search "\"${TITLE}\" in:title" --json number --jq 'length')
+          if [ "$EXISTING" -eq 0 ]; then
+            gh issue create \
+              --title "$TITLE" \
+              --body "A new upstream release was detected: [${UPSTREAM_TAG}](${UPSTREAM_URL}).\n\nPlease review schema/breaking changes manually before updating \`gui/backend/\` and cutting a compatible Heretic Studio release. Do NOT blind auto-merge major version upgrades."
+          else
+            echo "Issue already exists for ${UPSTREAM_TAG}."
+          fi
