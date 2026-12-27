@@ -11,6 +11,7 @@ import tempfile
 import threading
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Iterator
 
 from .config_builder import build_argv, build_toml
@@ -83,7 +84,7 @@ class JobManager:
             fd, tmp_path = tempfile.mkstemp(suffix=".toml", prefix="heretic_studio_")
             os.close(fd)
             atomic_write_restricted(
-                os.path.join if False else __import__("pathlib").Path(tmp_path),
+                Path(tmp_path),
                 build_toml(config).encode("utf-8"),
                 mode=0o600,
             )
