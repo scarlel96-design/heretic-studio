@@ -1,0 +1,140 @@
+{
+  "app": {
+    "name": "Heretic Studio",
+    "version_label": "v{version}",
+    "mode_preview": "スタンドアロンプレビュー",
+    "mode_connected": "バックエンド接続済み ({accel})"
+  },
+  "window": {
+    "minimize": "最小化",
+    "maximize": "最大化 / 元に戻す",
+    "close": "閉じる"
+  },
+  "nav": {
+    "quick": "クイック設定",
+    "lab": "Modifier & Scorer",
+    "trials": "Optuna 分析",
+    "config": "TOML / CLI / ログ",
+    "ecosystem": "エコシステムと更新"
+  },
+  "nav_short": {
+    "quick": "クイック",
+    "lab": "エンジン",
+    "trials": "分析",
+    "config": "TOML",
+    "ecosystem": "更新"
+  },
+  "header": {
+    "quick_title": "クイック設定",
+    "quick_sub": "主要な Heretic v2.x パラメータを1画面で調整します。",
+    "lab_title": "Modifier & Scorer ラボ",
+    "lab_sub": "ARA / Abliteration と評価プラグインを設定します。",
+    "trials_title": "Optuna 分析と再現",
+    "trials_sub": "パレートフロンティア確認と reproduce.json マニフェスト管理。",
+    "config_title": "TOML / CLI / ログ",
+    "config_sub": "Heretic v2.x config.toml 生成と実行ログ表示。",
+    "ecosystem_title": "エコシステムと更新",
+    "ecosystem_sub": "バージョン確認、ローカルバックエンド状態、標準仕様。",
+    "run_sim": "シミュレーション実行"
+  },
+  "theme": {
+    "light": "ライト",
+    "dark": "ダーク",
+    "system": "システム",
+    "label": "テーマ"
+  },
+  "lang": {
+    "auto": "自動 (システム)",
+    "label": "言語"
+  },
+  "sidebar": {
+    "backend_status": "バックエンド",
+    "branch": "ブランチ",
+    "privacy_blur": "プライバシーぼかし",
+    "status_preview": "プレビュー",
+    "status_connected": "接続済み"
+  },
+  "quick": {
+    "banner_preview": "現在はスタンドアロンプレビューです。ローカルで gui/desktop.py を起動すると heretic CLI と SSE ログに接続できます。",
+    "model_section": "対象モデルとプリセット",
+    "schema_badge": "Heretic 2.x スキーマ",
+    "model_label": "Hugging Face モデル ID またはローカルパス",
+    "validate_btn": "パス検証",
+    "presets_label": "公式プリセット (config.*.toml)",
+    "quant_title": "4ビット量子化 (bnb_4bit)",
+    "quant_desc": "VRAM 使用量を削減します（若干の精度低下あり）",
+    "modifier_title": "Modifier エンジン",
+    "modifier_desc": "ARA (既定) または Abliteration",
+    "summary_title": "実行サマリーと見積もり",
+    "status_idle": "待機中",
+    "status_running": "実行中 (デモ)",
+    "status_done": "完了 (デモ)",
+    "kpi_trials": "Optuna 試行回数",
+    "kpi_scorers": "有効 Scorer",
+    "kpi_modifier": "Modifier",
+    "kpi_eta": "予想時間 (4B/3090)",
+    "progress_ready": "準備完了",
+    "btn_view_cli": "CLI / ログ",
+    "btn_copy_cmd": "コマンドコピー",
+    "compat_title": "Heretic v2.x 互換性ガード",
+    "compat_body": "Heretic v1.x の設定キーは v2.x と互換性がありません。v2.x スキーマ準拠の TOML のみ生成します。"
+  },
+  "updates": {
+    "title": "更新と上流同期",
+    "desc": "リモートコードを自動実行せず、HTTPS で GitHub Releases を安全に確認します。",
+    "check_btn": "更新を確認",
+    "checking": "確認中...",
+    "col_studio": "Studio GUI リリース",
+    "col_local_cli": "ローカル heretic CLI",
+    "col_upstream": "上流 p-e-w/heretic",
+    "not_installed": "未インストール",
+    "unverified": "未確認",
+    "manual_title": "手動安全更新コマンド"
+  },
+  "ecosystem": {
+    "backend_title": "ローカルバックエンド",
+    "backend_sub": "FastAPI · 127.0.0.1 専用 · shell=False",
+    "probe_btn": "接続確認",
+    "blood_title": "anomalyco/blood CLI",
+    "blood_sub": "ログ・マニフェスト補助ツール",
+    "blood_desc": "ML とセキュリティは Python/PyTorch と監査済み cryptography を使用し、Blood CLI (bjq, bgrep) は任意の高速検索補助として利用します。",
+    "tokens_title": "デザイントークンと標準",
+    "reduce_motion": "モーション軽減"
+  },
+  "actions": {
+    "copy": "コピー",
+    "save": "保存",
+    "refresh": "更新",
+    "dryrun": "ドライラン",
+    "clear": "消去",
+    "copied": "{item} をコピーしました",
+    "saved": "{item} を保存しました"
+  },
+  "models": {
+    "title": "モデルピッカーと VRAM ガイド",
+    "search_placeholder": "Hugging Face モデル検索 (例: Qwen, Llama, Mistral)",
+    "sort_downloads": "ダウンロード順",
+    "sort_likes": "いいね順",
+    "gated_all": "すべて表示",
+    "gated_open": "公開のみ",
+    "gated_only": "承認制のみ",
+    "tier_all": "全容量",
+    "tier_6_8": "6–8 GB VRAM",
+    "tier_12": "12 GB VRAM",
+    "tier_24": "24 GB VRAM",
+    "offline_notice": "スタンドアロン/オフラインモード: 推奨モデルを表示しています。ローカルバックエンド接続でライブ検索できます。",
+    "live_notice": "Hugging Face API ライブ結果 ({count}件)。",
+    "manual_toggle": "owner/repo を直接入力 (詳細)",
+    "selected_badge": "選択中",
+    "select_btn": "選択",
+    "gated_badge": "承認制",
+    "open_badge": "公開",
+    "fit_comfortable": "余裕 (FP16)",
+    "fit_4bit": "4ビット推奨",
+    "fit_too_large": "容量超過",
+    "fit_unknown": "サイズ不明",
+    "est_label": "推定 {fp16} GB FP16 · {q4} GB 4ビット",
+    "empty_results": "条件に一致するモデルがありません。",
+    "loading": "Hugging Face を検索中..."
+  }
+}

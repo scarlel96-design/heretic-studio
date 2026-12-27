@@ -1,0 +1,140 @@
+{
+  "app": {
+    "name": "Heretic Studio",
+    "version_label": "v{version}",
+    "mode_preview": "스탠드얼론 프리뷰",
+    "mode_connected": "백엔드 연결됨 ({accel})"
+  },
+  "window": {
+    "minimize": "최소화",
+    "maximize": "최대화 / 복원",
+    "close": "닫기"
+  },
+  "nav": {
+    "quick": "퀵 컨트롤",
+    "lab": "Modifier & Scorer",
+    "trials": "Optuna 분석",
+    "config": "TOML / CLI / 로그",
+    "ecosystem": "생태계 및 업데이트"
+  },
+  "nav_short": {
+    "quick": "퀵",
+    "lab": "엔진",
+    "trials": "분석",
+    "config": "TOML",
+    "ecosystem": "업데이트"
+  },
+  "header": {
+    "quick_title": "퀵 컨트롤",
+    "quick_sub": "핵심 Heretic v2.x 파라미터를 한 화면에서 즉시 조정합니다.",
+    "lab_title": "Modifier & Scorer 랩",
+    "lab_sub": "ARA / Abliteration 엔진과 평가기 플러그인을 구성합니다.",
+    "trials_title": "Optuna 분석 및 재현",
+    "trials_sub": "파레토 프론티어 미리보기와 reproduce.json 매니페스트를 관리합니다.",
+    "config_title": "TOML / CLI / 로그",
+    "config_sub": "Heretic v2.x config.toml 생성 및 실행 로그를 확인합니다.",
+    "ecosystem_title": "생태계 및 업데이트",
+    "ecosystem_sub": "버전 동기화, 로컬 백엔드 상태, 엔지니어링 표준을 확인합니다.",
+    "run_sim": "시뮬레이션 실행"
+  },
+  "theme": {
+    "light": "라이트",
+    "dark": "다크",
+    "system": "시스템",
+    "label": "테마"
+  },
+  "lang": {
+    "auto": "자동 (시스템)",
+    "label": "언어"
+  },
+  "sidebar": {
+    "backend_status": "백엔드",
+    "branch": "브랜치",
+    "privacy_blur": "화면 보호 블러",
+    "status_preview": "프리뷰",
+    "status_connected": "연결됨"
+  },
+  "quick": {
+    "banner_preview": "현재 스탠드얼론 프리뷰 모드입니다. 로컬에서 gui/desktop.py를 실행하면 heretic CLI와 실시간 SSE 로그가 연결됩니다.",
+    "model_section": "대상 모델 및 프리셋",
+    "schema_badge": "Heretic 2.x 스키마",
+    "model_label": "Hugging Face 모델 ID 또는 로컬 경로",
+    "validate_btn": "경로 검증",
+    "presets_label": "공식 프리셋 (config.*.toml)",
+    "quant_title": "4비트 양자화 (bnb_4bit)",
+    "quant_desc": "VRAM 사용량을 줄이는 대신 약간의 정확도 손실이 있을 수 있습니다.",
+    "modifier_title": "Modifier 엔진",
+    "modifier_desc": "ARA(기본값) 또는 Abliteration",
+    "summary_title": "실행 요약 및 예상 리소스",
+    "status_idle": "대기 중",
+    "status_running": "실행 중 (데모)",
+    "status_done": "완료 (데모)",
+    "kpi_trials": "Optuna 시행 횟수",
+    "kpi_scorers": "활성 Scorer",
+    "kpi_modifier": "Modifier",
+    "kpi_eta": "예상 소요 (4B/3090)",
+    "progress_ready": "준비 완료",
+    "btn_view_cli": "CLI / 로그 보기",
+    "btn_copy_cmd": "명령 복사",
+    "compat_title": "Heretic v2.x 호환성 가드",
+    "compat_body": "Heretic v1.x 설정 키는 v2.x와 호환되지 않습니다. 이 앱은 v2.x 플러그인 스키마 기준 TOML만 검증하고 생성합니다."
+  },
+  "updates": {
+    "title": "업데이트 및 업스트림 동기화",
+    "desc": "원격 코드를 자동 실행하지 않고 HTTPS GitHub Releases에서 최신 버전을 안전하게 확인합니다.",
+    "check_btn": "업데이트 확인",
+    "checking": "확인 중...",
+    "col_studio": "Studio GUI 릴리스",
+    "col_local_cli": "로컬 heretic CLI",
+    "col_upstream": "업스트림 p-e-w/heretic",
+    "not_installed": "미설치",
+    "unverified": "미확인",
+    "manual_title": "수동 안전 업데이트 명령"
+  },
+  "ecosystem": {
+    "backend_title": "로컬 백엔드 브리지",
+    "backend_sub": "FastAPI · 127.0.0.1 전용 · shell=False",
+    "probe_btn": "연결 확인",
+    "blood_title": "anomalyco/blood CLI",
+    "blood_sub": "로그 및 매니페스트 보조 도구",
+    "blood_desc": "ML과 보안 코어는 Python/PyTorch 및 감사 완료된 cryptography로 유지하고, 순수 Blood CLI 도구(bjq, bgrep)만 고속 조회 보조로 선택 연동합니다.",
+    "tokens_title": "디자인 토큰 및 표준",
+    "reduce_motion": "모션 최소화"
+  },
+  "actions": {
+    "copy": "복사",
+    "save": "저장",
+    "refresh": "새로고침",
+    "dryrun": "드라이런",
+    "clear": "지우기",
+    "copied": "{item} 복사 완료",
+    "saved": "{item} 저장 완료"
+  },
+  "models": {
+    "title": "모델 브라우저 및 VRAM 가이드",
+    "search_placeholder": "Hugging Face 모델 검색 (예: Qwen, Llama, Mistral)",
+    "sort_downloads": "다운로드순",
+    "sort_likes": "좋아요순",
+    "gated_all": "전체 접근",
+    "gated_open": "공개 모델만",
+    "gated_only": "승인 필요만",
+    "tier_all": "전체 용량",
+    "tier_6_8": "6–8 GB VRAM",
+    "tier_12": "12 GB VRAM",
+    "tier_24": "24 GB VRAM",
+    "offline_notice": "스탠드얼론/오프라인 모드: 추천 시작 모델을 표시합니다. 로컬 백엔드를 연결하면 실시간 Hugging Face 검색을 사용할 수 있습니다.",
+    "live_notice": "Hugging Face API 실시간 결과 ({count}개).",
+    "manual_toggle": "owner/repo 직접 입력 (고급)",
+    "selected_badge": "선택됨",
+    "select_btn": "모델 선택",
+    "gated_badge": "승인 필요",
+    "open_badge": "공개",
+    "fit_comfortable": "여유 (FP16)",
+    "fit_4bit": "4비트 권장",
+    "fit_too_large": "용량 초과",
+    "fit_unknown": "크기 미확인",
+    "est_label": "추정 {fp16} GB FP16 · {q4} GB 4비트",
+    "empty_results": "조건에 맞는 모델이 없습니다.",
+    "loading": "Hugging Face 검색 중..."
+  }
+}
