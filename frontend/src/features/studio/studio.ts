@@ -4,15 +4,20 @@ const APP_VERSION = '0.3.1';
     (function () {
       const params = new URLSearchParams(location.search);
       if (params.get('embed') === '1') document.documentElement.classList.add('embed-shell');
-      let session = { baseUrl: '', token: '' };
+      let session = { baseUrl: '', token: '', error: '' };
       try {
         const parentSession = window.parent && window.parent !== window ? window.parent.__HERETIC_SESSION__ : null;
         if (parentSession && typeof parentSession.baseUrl === 'string' && typeof parentSession.token === 'string') {
-          session = { baseUrl: parentSession.baseUrl, token: parentSession.token };
+          session = {
+            baseUrl: parentSession.baseUrl,
+            token: parentSession.token,
+            error: typeof parentSession.error === 'string' ? parentSession.error : ''
+          };
         }
       } catch (e) {}
       window.HERETIC_STUDIO_TOKEN = session.token;
       window.HERETIC_STUDIO_BASE = session.baseUrl.replace(/\/$/, '');
+      window.HERETIC_STUDIO_ERROR = session.error;
     })();
 
     // Embedded locale dictionaries matching gui/locales/*.json verbatim for standalone Canvas/offline safety
@@ -774,6 +779,11 @@ const APP_VERSION = '0.3.1';
         conn.removeAttribute('data-i18n');
         conn.textContent = t('app.mode_connected', { accel: state.accelerator || 'n/a' });
       }
+      const banner = document.getElementById('mode-banner-text');
+      if (banner) {
+        banner.removeAttribute('data-i18n');
+        banner.textContent = t('app.mode_connected', { accel: state.accelerator || 'n/a' });
+      }
       const badge = document.getElementById('sidebar-backend-badge');
       if (badge) {
         badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span>${esc(t('sidebar.status_connected'))}</span>`;
@@ -782,8 +792,32 @@ const APP_VERSION = '0.3.1';
 
     async function probeBackend(manual = false) {
       const base = window.HERETIC_STUDIO_BASE || '';
+      const bootError = window.HERETIC_STUDIO_ERROR || '';
       if (!base) {
-        if (manual) showToast('Launch the desktop shell for the 127.0.0.1 backend');
+        if (bootError) {
+          const dot = document.getElementById('titlebar-conn-dot');
+          if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-rose-500';
+          const conn = document.getElementById('titlebar-conn-text');
+          if (conn) {
+            conn.removeAttribute('data-i18n');
+            conn.textContent = 'Backend error';
+          }
+          const env = document.getElementById('env-details');
+          if (env) env.textContent = bootError;
+          const banner = document.getElementById('mode-banner-text');
+          if (banner) {
+            banner.removeAttribute('data-i18n');
+            banner.textContent = `Backend startup failed: ${bootError}`;
+          }
+          const log = document.getElementById('log-console');
+          if (log && !log.textContent.includes(bootError)) {
+            log.textContent += `\n[ERROR] Backend startup failed: ${bootError}`;
+            log.scrollTop = log.scrollHeight;
+          }
+          if (manual) showToast(bootError);
+        } else if (manual) {
+          showToast('Launch the desktop shell for the 127.0.0.1 backend');
+        }
         return;
       }
       try {

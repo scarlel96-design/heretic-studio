@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 const HOST: &str = "127.0.0.1";
 const SIDECAR_BASE_NAME: &str = "heretic-studio-backend";
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(12);
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
 const GRACE_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub struct Session {
@@ -85,7 +85,11 @@ pub fn launch() -> Result<Session, String> {
         job,
     };
     let base_url = format!("http://{HOST}:{port}");
-    if let Err(err) = wait_until_ready(port, &token) {
+    let ready = match process.child.as_mut() {
+        Some(proc) => wait_until_ready(proc, port, &token),
+        None => Err("Backend sidecar process handle was missing after spawn.".to_string()),
+    };
+    if let Err(err) = ready {
         stop(&mut process);
         return Err(err);
     }
@@ -233,11 +237,22 @@ fn free_port() -> Result<u16, String> {
 /// Verify both `/api/health` and an authenticated endpoint (`/api/secrets`)
 /// using the session token generated for this launch so we never accept a
 /// stale or unrelated process listening on the same loopback port.
-fn wait_until_ready(port: u16, token: &str) -> Result<(), String> {
+fn wait_until_ready(child: &mut Child, port: u16, token: &str) -> Result<(), String> {
     let deadline = Instant::now() + HEALTH_TIMEOUT;
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let mut last_status = String::from("no response");
     while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Err(format!(
+                    "Backend sidecar exited before becoming ready ({status})."
+                ));
+            }
+            Ok(None) => {}
+            Err(err) => {
+                last_status = format!("process check error: {err}");
+            }
+        }
         if let Some(health_status) = http_get_status(&addr, port, "/api/health", None) {
             if health_status == 200 {
                 match http_get_status(&addr, port, "/api/secrets", Some(token)) {

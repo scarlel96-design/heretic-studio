@@ -138,7 +138,11 @@ class HostValidationMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         host_header = request.headers.get("host", "").strip().lower()
-        hostname = host_header.split(":")[0].strip("[]")
+        if host_header.startswith("["):
+            end = host_header.find("]")
+            hostname = host_header[1:end] if end != -1 else ""
+        else:
+            hostname = host_header.split(":", 1)[0]
         if hostname not in ALLOWED_HOSTS:
             return Response(
                 content='{"detail":"Invalid Host header"}',

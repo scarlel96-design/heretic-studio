@@ -345,6 +345,24 @@ class TestCORSPreflightAndSidecar(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_token(bad_token)
 
+    def test_host_header_ipv6_bracket_parsing(self) -> None:
+        self.assertEqual(
+            self.client.get("/api/health", headers={"Host": "[127.0.0.1]:8000"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get("/api/health", headers={"Host": "[::1]:8000"}).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.get("/api/health", headers={"Host": "[evil.example]:8000"}).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.get("/api/health", headers={"Host": "[unclosed"}).status_code,
+            400,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
