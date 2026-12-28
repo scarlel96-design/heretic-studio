@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
 
 from installer.setup_app import (  # noqa: E402
     LOCALE_CODES,
+    PAYLOAD_ENTRIES,
     InstallCancelled,
     InstallError,
     InstallRequest,
@@ -44,10 +45,38 @@ from installer.setup_app import (  # noqa: E402
     resolve_inside,
     resolve_python_exe,
     run_argv,
+    runtime_probe,
+    shortcut_fingerprint,
+    studio_exec,
     uninstall,
     verify_sha256_digest,
+    webview_requirement,
     windows_shortcut_argv,
 )
+
+
+def _install_environ(home: Path) -> dict[str, str]:
+    return {
+        "HERETIC_DESKTOP": str(home / "Desktop"),
+        "XDG_DATA_HOME": str(home / ".local" / "share"),
+        "APPDATA": str(home / "AppData" / "Roaming"),
+        "LOCALAPPDATA": str(home / "AppData" / "Local"),
+    }
+
+
+def _os_uninstall(
+    dest: Path,
+    home: Path,
+    platform_name: str = "linux",
+    executable: str | None = None,
+) -> list[str]:
+    return uninstall(
+        dest,
+        executable,
+        platform_name=platform_name,
+        home=home,
+        environ=_install_environ(home),
+    )
 
 
 def _offline_runner(argv: list[str]) -> int:
@@ -78,12 +107,7 @@ def _request(src: Path, dest: Path, home: Path, **overrides: object) -> InstallR
         "platform_name": "linux",
         "home": home,
         "runner": _offline_runner,
-        "environ": {
-            "HERETIC_DESKTOP": str(home / "Desktop"),
-            "XDG_DATA_HOME": str(home / ".local" / "share"),
-            "APPDATA": str(home / "AppData" / "Roaming"),
-            "LOCALAPPDATA": str(home / "AppData" / "Local"),
-        },
+        "environ": _install_environ(home),
         "accept_license": True,
         "python_version": (3, 12),
     }
@@ -222,7 +246,12 @@ class InstallerSecurityTests(unittest.TestCase):
             )
             self.assertTrue(result.manifest and result.manifest.is_file())
             self.assertTrue(result.shortcuts)
-            removed = uninstall(result.dest)
+            recorded = json.loads(result.manifest.read_text(encoding="utf-8"))
+            self.assertEqual(
+                set(recorded["shortcut_ownership"]),
+                set(recorded["shortcuts"]),
+            )
+            removed = _os_uninstall(result.dest, home)
             self.assertFalse(result.dest.exists())
             for shortcut in result.shortcuts:
                 self.assertFalse(shortcut.exists())
@@ -236,7 +265,7 @@ class InstallerSecurityTests(unittest.TestCase):
             manifest["shortcuts"] = [str(decoy)]
             again.manifest.write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaises(PathEscapeError):
-                uninstall(again.dest)
+                _os_uninstall(again.dest, home2)
             self.assertEqual(decoy.read_text(encoding="utf-8"), "keep")
             self.assertTrue(again.dest.exists())
 
@@ -499,7 +528,7 @@ class InstallerSecurityTests(unittest.TestCase):
             self.assertEqual(other.read_text(encoding="utf-8"), "OTHER")
             self.assertNotEqual(link.read_text(encoding="utf-8"), "OTHER")
             self.assertIn(".venv", link.read_text(encoding="utf-8"))
-            uninstall(result.dest)
+            _os_uninstall(result.dest, home)
             self.assertEqual(other.read_text(encoding="utf-8"), "OTHER")
             self.assertFalse(link.exists())
 
@@ -690,7 +719,19 @@ class InstallerSecurityTests(unittest.TestCase):
             env = launch_env(payload, "linux", base={"PATH": "/usr/bin"})
             self.assertTrue(env["PATH"].startswith(str(payload / ".venv" / "bin") + os.pathsep))
             src, dest, install_home = _tree(Path(tmp) / "install")
-            result = perform_install(_request(src, dest, install_home, platform_name="win32"))
+            def _writer(path: Path, _target: Path) -> None:
+                path.write_bytes(b"LNK")
+
+            result = perform_install(
+                _request(
+                    src,
+                    dest,
+                    install_home,
+                    platform_name="win32",
+                    desktop=True,
+                    shortcut_writer=_writer,
+                )
+            )
             script = (result.dest / "uninstall.cmd").read_text(encoding="utf-8")
             self.assertNotIn(".venv\\Scripts\\python.exe", script)
             self.assertIn("OUTSIDE", script)
@@ -703,9 +744,17 @@ class InstallerSecurityTests(unittest.TestCase):
             self.assertIn(".venv/Scripts", normalized)
             self.assertIn("desktop.py", normalized)
             inside = result.payload_dir / ".venv" / "Scripts" / "python.exe"
+            lnk = install_home / "Desktop" / "Heretic Studio.lnk"
+            self.assertEqual(lnk.read_bytes(), b"LNK")
             with self.assertRaises(InstallError):
-                uninstall(result.dest, executable=str(inside))
+                _os_uninstall(
+                    result.dest,
+                    install_home,
+                    platform_name="win32",
+                    executable=str(inside),
+                )
             self.assertTrue(result.dest.is_dir())
+            self.assertEqual(lnk.read_bytes(), b"LNK")
 
     def test_existing_install_folder_stops_before_copy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -917,6 +966,322 @@ class InstallerSecurityTests(unittest.TestCase):
             self.assertFalse(dest.exists())
             self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
 
+    def test_uninstall_preserves_other_install_shortcut(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest_a, home = _tree(root)
+            dest_b = root / "out" / "HereticStudioB"
+            first = perform_install(_request(src, dest_a, home, desktop=True))
+            shortcut = first.shortcuts[0]
+            original = shortcut.read_bytes()
+            second = perform_install(_request(src, dest_b, home, desktop=True))
+            replacement = shortcut.read_bytes()
+            self.assertNotEqual(replacement, original)
+            removed = _os_uninstall(first.dest, home)
+            self.assertIn(str(first.dest), removed)
+            self.assertFalse(first.dest.exists())
+            self.assertTrue(second.dest.is_dir())
+            self.assertEqual(shortcut.read_bytes(), replacement)
+
+    def test_failed_second_install_restores_first_shortcut(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest_a, home = _tree(root)
+            dest_b = root / "out" / "HereticStudioB"
+            first = perform_install(_request(src, dest_a, home, desktop=True))
+            shortcut = first.shortcuts[0]
+            original = shortcut.read_bytes()
+            recorded = shortcut_fingerprint(shortcut)
+
+            def _runner(argv: list[str]) -> int:
+                if "heretic-llm" in argv:
+                    return 1
+                return 0
+
+            with self.assertRaises(InstallError):
+                perform_install(
+                    _request(
+                        src,
+                        dest_b,
+                        home,
+                        desktop=True,
+                        install_heretic_llm=True,
+                        runner=_runner,
+                    )
+                )
+            self.assertFalse(dest_b.exists())
+            self.assertTrue(first.dest.is_dir())
+            self.assertEqual(shortcut.read_bytes(), original)
+            self.assertEqual(shortcut_fingerprint(shortcut), recorded)
+            _os_uninstall(first.dest, home)
+            self.assertFalse(shortcut.exists())
+
+    def test_existing_symlink_is_restored_on_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            apps = home / ".local" / "share" / "applications"
+            apps.mkdir(parents=True)
+            other = apps / "other-app.desktop"
+            other.write_bytes(b"OTHER\n")
+            link = apps / "heretic-studio.desktop"
+            try:
+                link.symlink_to("other-app.desktop")
+            except OSError:
+                self.skipTest("symlinks are not available")
+
+            def _runner(argv: list[str]) -> int:
+                if "heretic-llm" in argv:
+                    return 1
+                return 0
+
+            with self.assertRaises(InstallError):
+                perform_install(
+                    _request(
+                        src,
+                        dest,
+                        home,
+                        app_launcher=True,
+                        install_heretic_llm=True,
+                        runner=_runner,
+                    )
+                )
+            self.assertFalse(dest.exists())
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(os.readlink(link), "other-app.desktop")
+            self.assertEqual(other.read_bytes(), b"OTHER\n")
+
+    def test_modified_shortcut_is_not_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            result = perform_install(_request(src, dest, home, desktop=True))
+            shortcut = result.shortcuts[0]
+            shortcut.write_bytes(b"changed-by-user\n")
+            removed = _os_uninstall(result.dest, home)
+            self.assertNotIn(str(shortcut), removed)
+            self.assertEqual(shortcut.read_bytes(), b"changed-by-user\n")
+            self.assertFalse(result.dest.exists())
+
+    def test_tampered_manifest_cannot_delete_outside_shortcut_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            result = perform_install(_request(src, dest, home, desktop=True))
+            assert result.manifest is not None
+            decoy = root / "keep.txt"
+            decoy.write_text("keep", encoding="utf-8")
+            manifest = json.loads(result.manifest.read_text(encoding="utf-8"))
+            manifest["shortcut_roots"] = [str(root)]
+            manifest["shortcuts"] = [str(decoy)]
+            manifest["shortcut_ownership"] = {
+                str(decoy): {
+                    "kind": "file",
+                    "sha256": hashlib.sha256(decoy.read_bytes()).hexdigest(),
+                }
+            }
+            result.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaises(PathEscapeError):
+                _os_uninstall(result.dest, home)
+            self.assertEqual(decoy.read_text(encoding="utf-8"), "keep")
+            self.assertTrue(result.dest.is_dir())
+            self.assertTrue(result.shortcuts[0].is_file())
+
+    def test_changed_windows_lnk_and_linux_desktop_are_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            linux = perform_install(_request(src, dest, home, desktop=True))
+            desktop = linux.shortcuts[0]
+            self.assertTrue(desktop.name.endswith(".desktop"))
+            desktop.write_bytes(b"edited-desktop\n")
+            _os_uninstall(linux.dest, home)
+            self.assertEqual(desktop.read_bytes(), b"edited-desktop\n")
+            self.assertFalse(linux.dest.exists())
+
+            def _writer(path: Path, _target: Path) -> None:
+                path.write_bytes(b"LNK")
+
+            windows_dest = root / "out" / "HereticStudioWin"
+            windows = perform_install(
+                _request(
+                    src,
+                    windows_dest,
+                    home,
+                    platform_name="win32",
+                    desktop=True,
+                    shortcut_writer=_writer,
+                )
+            )
+            lnk = windows.shortcuts[0]
+            self.assertTrue(lnk.name.endswith(".lnk"))
+            lnk.write_bytes(b"edited-lnk")
+            _os_uninstall(windows.dest, home, platform_name="win32")
+            self.assertEqual(lnk.read_bytes(), b"edited-lnk")
+            self.assertFalse(windows.dest.exists())
+
+    def test_manifest_without_ownership_keeps_shortcuts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            legacy = perform_install(_request(src, dest, home, desktop=True))
+            assert legacy.manifest is not None
+            shortcut = legacy.shortcuts[0]
+            original = shortcut.read_bytes()
+            manifest = json.loads(legacy.manifest.read_text(encoding="utf-8"))
+            self.assertIn("shortcut_ownership", manifest)
+            del manifest["shortcut_ownership"]
+            legacy.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+            removed = _os_uninstall(legacy.dest, home)
+            self.assertNotIn(str(shortcut), removed)
+            self.assertEqual(shortcut.read_bytes(), original)
+            self.assertFalse(legacy.dest.exists())
+
+            src_new, dest_new, home_new = _tree(root / "fresh")
+            current = perform_install(_request(src_new, dest_new, home_new, desktop=True))
+            assert current.manifest is not None
+            fresh = json.loads(current.manifest.read_text(encoding="utf-8"))
+            self.assertEqual(set(fresh["shortcut_ownership"]), {str(path) for path in current.shortcuts})
+            _os_uninstall(current.dest, home_new)
+            for path in current.shortcuts:
+                self.assertFalse(path.exists())
+
+    def test_missing_checksum_entry_preserves_user_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            keep = root / "notes.txt"
+            keep.write_text("keep", encoding="utf-8")
+            desktop = home / "Desktop" / "heretic-studio.desktop"
+            desktop.parent.mkdir(parents=True)
+            desktop.write_bytes(b"OLD\n")
+            lines = [
+                line
+                for line in _sums_for(src).splitlines()
+                if not line.endswith("backend/requirements.txt")
+            ]
+            with self.assertRaises(InstallError) as caught:
+                perform_install(_request(src, dest, home, sums_text="\n".join(lines) + "\n"))
+            self.assertIn("missing", str(caught.exception).lower())
+            self.assertFalse(dest.exists())
+            self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
+            self.assertEqual(keep.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(desktop.read_bytes(), b"OLD\n")
+
+            with self.assertRaises(InstallError) as empty:
+                perform_install(_request(src, dest, home, sums_text="\n"))
+            self.assertIn("empty", str(empty.exception).lower())
+            self.assertEqual(keep.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(desktop.read_bytes(), b"OLD\n")
+
+    def test_payload_manifest_matches_lf_bytes_and_release_job_hashes_artifacts(self) -> None:
+        sums = parse_sha256sums((ROOT / "SHA256SUMS.txt").read_text(encoding="utf-8"))
+        for relative in _payload_relatives(ROOT):
+            data = (ROOT / relative).read_bytes()
+            if b"\0" not in data:
+                data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            self.assertIn(relative, sums, relative)
+            self.assertTrue(verify_sha256_digest(data, sums[relative]), relative)
+        workflow = (ROOT / ".github" / "workflows" / "release-installers.yml").read_text(encoding="utf-8")
+        self.assertIn("pull_request:", workflow)
+        self.assertIn("contents: read", workflow)
+        self.assertIn("contents: write", workflow)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", workflow)
+        self.assertIn("timeout-minutes:", workflow)
+        self.assertIn("cache: pip", workflow)
+        self.assertIn('cd "$stage"', workflow)
+        self.assertIn("sha256sum -- *", workflow)
+        self.assertNotIn('sha256sum "$stage"', workflow)
+        spec = (ROOT / "installer" / "setup_pyinstaller.spec").read_text(encoding="utf-8")
+        self.assertIn("Path(SPECPATH).resolve().parent", spec)
+        self.assertNotIn("parent.parent", spec)
+
+    def test_launch_and_shortcuts_expose_runtime_cli(self) -> None:
+        from installer import setup_app as setup_module
+
+        self.assertEqual(webview_requirement("linux"), "pywebview[pyside6]>=5.3,<7")
+        self.assertNotIn("qt", webview_requirement("linux"))
+        self.assertIn("PySide6", runtime_probe("linux"))
+        self.assertNotIn("start(", runtime_probe("linux"))
+        self.assertIn("python3-gi", setup_module._LINUX_GTK_GUIDANCE)
+        self.assertIn("PyQt6", setup_module._LINUX_GTK_GUIDANCE)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            result = perform_install(_request(src, dest, home, desktop=True, app_launcher=True))
+            bindir = result.payload_dir / ".venv" / "bin"
+            bindir.mkdir(parents=True)
+            cli = bindir / "heretic"
+            cli.write_text("#!/bin/sh\necho heretic\n", encoding="utf-8")
+            env = launch_env(result.payload_dir, "linux", base={"PATH": "/usr/bin"})
+            first = Path(env["PATH"].split(os.pathsep)[0])
+            self.assertEqual(first, bindir)
+            self.assertTrue((first / "heretic").is_file())
+            desktop = (home / "Desktop" / "heretic-studio.desktop").read_text(encoding="utf-8")
+            launcher = (home / ".local" / "share" / "applications" / "heretic-studio.desktop").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn(str(bindir), desktop)
+            self.assertIn("desktop.py", desktop)
+            self.assertIn(str(bindir), launcher)
+            command = studio_exec(bindir / "python", result.payload_dir / "desktop.py")
+            self.assertIn(str(bindir), command)
+            self.assertIn("desktop.py", command)
+            captured: dict[str, object] = {}
+
+            def _capture(argv: list[str], runner: object = None, env: dict[str, str] | None = None) -> int:
+                captured["argv"] = list(argv)
+                captured["env"] = dict(env or {})
+                return 0
+
+            api = SetupAPI()
+            api._result = result
+            with patch("installer.setup_app.run_argv", side_effect=_capture):
+                launched = api.launch()
+            self.assertTrue(launched["ok"])
+            argv = captured["argv"]
+            self.assertIsInstance(argv, list)
+            assert isinstance(argv, list)
+            self.assertTrue(str(argv[0]).endswith("python"))
+            self.assertTrue(str(argv[1]).endswith("desktop.py"))
+            launch_path = captured["env"]
+            assert isinstance(launch_path, dict)
+            self.assertTrue(str(launch_path["PATH"]).startswith(str(bindir) + os.pathsep))
+
+            def _writer(path: Path, _target: Path) -> None:
+                path.write_bytes(b"LNK")
+
+            windows_dest = root / "out" / "HereticStudioWin"
+            windows = perform_install(
+                _request(
+                    src,
+                    windows_dest,
+                    home,
+                    platform_name="win32",
+                    desktop=True,
+                    shortcut_writer=_writer,
+                )
+            )
+            scripts = windows.payload_dir / ".venv" / "Scripts"
+            scripts.mkdir(parents=True)
+            (scripts / "heretic.exe").write_bytes(b"MZ")
+            windows_env = launch_env(windows.payload_dir, "win32", base={"PATH": r"C:\Windows"})
+            windows_first = Path(windows_env["PATH"].split(os.pathsep)[0])
+            self.assertEqual(windows_first, scripts)
+            self.assertTrue((windows_first / "heretic.exe").is_file())
+            runtime = scripts / "python.exe"
+            launcher = _write_windows_launcher(
+                windows.payload_dir,
+                runtime,
+                windows.payload_dir / "desktop.py",
+            )
+            cmd = launcher.read_text(encoding="utf-8")
+            self.assertIn("PATH=", cmd)
+            self.assertIn("desktop.py", cmd)
+            self.assertIn(str(scripts), cmd)
+            shortcut_argv = windows_shortcut_argv(windows.shortcuts[0], launcher)
+            self.assertIn(str(launcher), shortcut_argv[-1])
+
 
 def _uncommented(script: str) -> str:
     return "\n".join(line for line in script.splitlines() if not line.strip().startswith("#"))
@@ -931,6 +1296,22 @@ def _gui_bundle(root: Path) -> tuple[Path, Path]:
     backend.mkdir()
     (backend / "requirements.txt").write_bytes(b"fastapi>=0.115.0,<1.0.0\n")
     return src, root / "out" / "HereticStudio"
+
+
+def _payload_relatives(root: Path) -> list[str]:
+    names: list[str] = []
+    for entry in PAYLOAD_ENTRIES:
+        path = root / entry
+        if path.is_file():
+            names.append(path.relative_to(root).as_posix())
+            continue
+        if not path.is_dir():
+            continue
+        for file in path.rglob("*"):
+            if not file.is_file() or "__pycache__" in file.parts or file.name.endswith(".pyc"):
+                continue
+            names.append(file.relative_to(root).as_posix())
+    return names
 
 
 def _sums_for(src: Path) -> str:

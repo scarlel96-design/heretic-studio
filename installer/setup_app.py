@@ -32,7 +32,9 @@ LOCALE_CODES = ("en", "ko-KR", "ja", "zh-CN", "de", "es", "fr", "pt-BR")
 # Chosen extra: pyside6 (pip requirement pywebview[pyside6]).
 # License: PySide6 is LGPL-3.0, which this AGPL-3.0-or-later installer may depend on.
 # Rejected: pywebview[qt], because that extra installs PyQt6 (GPL-3.0-only).
-# If the pyside6 extra cannot be pinned, setup names the GTK system packages and rolls back.
+# Importing PySide6 shows that the pip extra is present. It does not show that
+# the OS GUI libraries opened a window. If the extra cannot be pinned, setup
+# names the GTK system packages and rolls back.
 LINUX_WEBVIEW_EXTRA = "pyside6"
 LINUX_WEBVIEW_REQUIREMENT = "pywebview[pyside6]>=5.3,<7"
 _OTHER_WEBVIEW_REQUIREMENT = "pywebview>=5.3,<7"
@@ -241,8 +243,10 @@ def parse_sha256sums(text: str) -> dict[str, str]:
 def read_sha256sums_file(path: Path) -> str:
     """Read a bundle ``SHA256SUMS.txt`` as LF text.
 
-    A missing or empty manifest is an error. CRLF and CR line endings are
-    normalized to LF before the text is parsed or returned.
+    This manifest verifies the source payload bytes that setup copies.
+    A release workflow writes a separate checksum list from the published
+    installer files. A missing or empty manifest is an error. CRLF and CR
+    line endings are normalized to LF before the text is parsed or returned.
     """
     if path.is_symlink() or not path.is_file():
         raise InstallError("SHA256SUMS.txt is missing. Setup was rolled back.")
@@ -676,13 +680,23 @@ def _copy_payload(source_root: Path, staging: Path, relatives: list[Path], token
 
 
 def _verify_tree(staging: Path, relatives: list[Path], sums_text: str) -> None:
+    """Check staged payload bytes against the payload manifest.
+
+    A missing manifest entry, an empty manifest, or a digest mismatch aborts
+    the install. The caller rolls back only the directory and shortcuts this
+    run created.
+    """
     sums = parse_sha256sums(sums_text)
     stage = staging.resolve()
     for relative in relatives:
         key = relative.as_posix()
         expected = sums.get(key)
         data = resolve_inside(stage, relative).read_bytes()
-        if expected is None or not verify_sha256_digest(data, expected):
+        if expected is None:
+            raise InstallError(
+                f"SHA256SUMS.txt is missing {key}. Install aborted and rolled back."
+            )
+        if not verify_sha256_digest(data, expected):
             raise InstallError(f"SHA-256 mismatch for {key}. Install aborted and rolled back.")
 
 
@@ -731,6 +745,18 @@ def _unlink_leaf_symlink(path: Path) -> None:
     """Remove a final symlink without following it to another launcher."""
     if path.is_symlink():
         path.unlink()
+
+
+def shortcut_fingerprint(path: Path) -> dict[str, str]:
+    """Identity of one launcher file. Uninstall deletes it only when this still matches."""
+    if path.is_symlink():
+        return {"kind": "symlink", "target": os.readlink(path)}
+    if path.is_file():
+        return {
+            "kind": "file",
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+    raise InstallError("Shortcut is not a file or symlink.")
 
 
 def _capture_shortcut(path: Path) -> _ShortcutRestore:
@@ -1168,6 +1194,9 @@ def perform_install(request: InstallRequest) -> InstallResult:
                     "install_dir": str(dest.resolve()),
                     "payload_dir": str(payload_dir.resolve()),
                     "shortcuts": [str(path) for path in shortcuts],
+                    "shortcut_ownership": {
+                        str(path): shortcut_fingerprint(path) for path in shortcuts
+                    },
                     "shortcut_roots": [str(root) for root in roots],
                     "license": "AGPL-3.0-or-later",
                     "upstream": UPSTREAM_HERETIC,
@@ -1188,8 +1217,67 @@ def perform_install(request: InstallRequest) -> InstallResult:
         raise
 
 
-def uninstall(dest: Path, executable: str | None = None) -> list[str]:
-    """Remove an install recorded by ``perform_install``. Other paths are kept."""
+def _trusted_shortcut_roots(
+    recorded: list[Path],
+    platform_name: str,
+    home: Path,
+    environ: Mapping[str, str],
+) -> list[Path]:
+    """Keep recorded launcher directories that this OS still allows.
+
+    A manifest root is trusted only when it is one of the current shortcut
+    directories or a directory inside one of them. A root that merely contains
+    an allowed directory is not trusted.
+    """
+    allowed = list(_shortcut_roots(platform_name, home, environ).values())
+    trusted: list[Path] = []
+    seen: set[str] = set()
+    for root in recorded:
+        for allowed_root in allowed:
+            try:
+                checked = resolve_inside(allowed_root, root, follow_symlinks=False)
+            except PathEscapeError:
+                continue
+            marker = os.path.normcase(str(checked))
+            if marker not in seen:
+                seen.add(marker)
+                trusted.append(checked)
+            break
+    return trusted
+
+
+def _ownership_entry(ownership: object, shortcut: Path) -> dict[str, str] | None:
+    """Return the recorded fingerprint for ``shortcut``, if it is a fingerprint."""
+    if not isinstance(ownership, dict):
+        return None
+    expected = ownership.get(str(shortcut))
+    if expected is None:
+        needle = os.path.normcase(str(shortcut))
+        for key, value in ownership.items():
+            if os.path.normcase(str(key)) == needle:
+                expected = value
+                break
+    if not isinstance(expected, dict):
+        return None
+    if not all(isinstance(key, str) and isinstance(value, str) for key, value in expected.items()):
+        return None
+    return {str(key): str(value) for key, value in expected.items()}
+
+
+def uninstall(
+    dest: Path,
+    executable: str | None = None,
+    *,
+    platform_name: str | None = None,
+    home: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Remove an install recorded by ``perform_install``. Other paths are kept.
+
+    A shortcut is deleted only when its fingerprint still matches the manifest
+    and the path is inside a current OS shortcut directory. Manifests written
+    before ``shortcut_ownership`` existed do not delete their shortcuts.
+    """
     manifest_path = None
     for candidate in (dest / "install-manifest.json", dest / "Contents" / "Resources" / "install-manifest.json"):
         if candidate.is_file():
@@ -1212,7 +1300,11 @@ def uninstall(dest: Path, executable: str | None = None) -> list[str]:
             "Uninstall must use a Python interpreter outside the installation. "
             "On Windows, run uninstall.cmd."
         )
-    roots = [Path(str(item)) for item in manifest.get("shortcut_roots", [])]
+    recorded_roots = [Path(str(item)) for item in manifest.get("shortcut_roots", [])]
+    host = sys.platform if platform_name is None else platform_name
+    base_home = Path.home() if home is None else home
+    env = os.environ if environ is None else environ
+    roots = _trusted_shortcut_roots(recorded_roots, host, base_home, env)
     checked: list[Path] = []
     for item in manifest.get("shortcuts", []):
         shortcut = Path(str(item))
@@ -1227,13 +1319,22 @@ def uninstall(dest: Path, executable: str | None = None) -> list[str]:
             break
         if not allowed:
             raise PathEscapeError("Refusing to delete a shortcut outside its recorded directory.")
+    ownership = manifest.get("shortcut_ownership")
     removed: list[str] = []
     for shortcut in checked:
         if shortcut.exists() and shortcut.is_dir() and not shortcut.is_symlink():
             raise InstallError("Refusing to delete a directory listed as a shortcut.")
-        if shortcut.is_symlink() or shortcut.exists():
-            shortcut.unlink()
-            removed.append(str(shortcut))
+        expected = _ownership_entry(ownership, shortcut)
+        if expected is None:
+            continue
+        try:
+            actual = shortcut_fingerprint(shortcut)
+        except (OSError, InstallError):
+            continue
+        if actual != expected:
+            continue
+        shortcut.unlink()
+        removed.append(str(shortcut))
     _safe_rmtree(install_dir)
     removed.append(str(install_dir))
     return removed

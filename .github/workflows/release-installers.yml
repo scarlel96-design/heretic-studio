@@ -1,13 +1,14 @@
 name: Release installers
 
 on:
+  pull_request:
   push:
     tags:
       - "v*"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-installers-${{ github.ref }}
@@ -97,9 +98,30 @@ jobs:
             dist/linux-format.txt
           if-no-files-found: error
 
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install backend test dependencies
+        run: python -m pip install --upgrade pip -r backend/requirements.txt
+
+      - name: Compile and run unit tests
+        run: |
+          python -m compileall -q backend installer
+          python -m unittest backend/test_backend.py installer/test_installer.py -v
+
   release:
-    needs: [windows, macos, linux]
+    needs: [windows, macos, linux, test]
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -122,6 +144,8 @@ jobs:
           if [ -n "$format_file" ]; then
             linux_format=$(tr -d '\r' < "$format_file")
           fi
+          # Hash the published installer bytes. This list is not the source
+          # payload manifest bundled inside the setup program.
           # Hash from inside the stage so the names match the downloaded files.
           (
             cd "$stage"
