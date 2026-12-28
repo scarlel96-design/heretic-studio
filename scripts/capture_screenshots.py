@@ -75,7 +75,17 @@ def _set_prefs(driver: webdriver.Chrome, theme: str, lang: str) -> None:
     time.sleep(0.35)
 
 
+def _strip_capture_overlays(driver: webdriver.Chrome) -> None:
+    """Drop AdGuard Assistant. Its corner button is not part of the app and covers Updates."""
+    driver.execute_script(
+        """
+        document.querySelectorAll('[data-adguard-assistant-button]').forEach((el) => el.remove());
+        """
+    )
+
+
 def _check_view(driver: webdriver.Chrome, name: str) -> dict:
+    _strip_capture_overlays(driver)
     metrics = driver.execute_script(
         """
         const html = document.documentElement;
@@ -93,6 +103,7 @@ def _check_view(driver: webdriver.Chrome, name: str) -> dict:
         """
     )
     out_path = SHOT_DIR / name
+    _strip_capture_overlays(driver)
     driver.save_screenshot(str(out_path))
     metrics["file"] = name
     metrics["bytes"] = out_path.stat().st_size
