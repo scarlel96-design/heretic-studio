@@ -11,7 +11,7 @@ import argparse
 import hashlib
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Iterable
 
 CHUNK_SIZE = 1024 * 1024  # 1 MiB
@@ -98,7 +98,17 @@ def parse_checksum_line(line: str, line_no: int) -> tuple[str, str]:
     expected_hash = expected_hash.strip().lower()
     if len(expected_hash) != 64 or any(c not in "0123456789abcdef" for c in expected_hash):
         raise ValueError(f"Invalid SHA-256 digest on line {line_no}")
-    if not rel_name or rel_name.startswith("/") or ".." in Path(rel_name).parts:
+    if not rel_name or "\\" in rel_name or "\x00" in rel_name:
+        raise ValueError(f"Invalid filename on line {line_no}: {rel_name!r}")
+    win_path = PureWindowsPath(rel_name)
+    posix_path = PurePosixPath(rel_name)
+    if (
+        win_path.is_absolute()
+        or win_path.drive
+        or posix_path.is_absolute()
+        or ".." in posix_path.parts
+        or ".." in win_path.parts
+    ):
         raise ValueError(f"Invalid filename on line {line_no}: {rel_name!r}")
     return expected_hash, rel_name
 
@@ -125,6 +135,13 @@ def verify_checksums(checksum_path: Path, base_dir: Path | None) -> int:
             continue
 
         target = (root / rel_name).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError:
+            print(f"ERROR: Path escapes bundle root on line {line_no}: {rel_name!r}", file=sys.stderr)
+            failures += 1
+            continue
+
         if not target.is_file():
             print(f"MISSING: {rel_name}", file=sys.stderr)
             failures += 1
