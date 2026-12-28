@@ -25,6 +25,8 @@ from installer.setup_app import (  # noqa: E402
     InstallRequest,
     PathEscapeError,
     SetupAPI,
+    _arrange_macos_bundle,
+    _desktop_entry,
     _remove_owned_dir,
     _safe_rmtree,
     assert_https_url,
@@ -576,6 +578,48 @@ class InstallerSecurityTests(unittest.TestCase):
         self.assertTrue(finished.is_set())
         self.assertFalse(api._thread.is_alive())
         self.assertTrue(window.after_worker)
+
+    def test_brand_mark_is_shared(self) -> None:
+        brand = ROOT / "installer" / "brand"
+        for name in ("heretic-studio.png", "heretic-studio.ico", "heretic-studio.icns"):
+            payload = brand / name
+            self.assertTrue(payload.is_file())
+            self.assertGreater(payload.stat().st_size, 32)
+        spec = (ROOT / "installer" / "setup_pyinstaller.spec").read_text(encoding="utf-8")
+        self.assertIn('icon=str(root / "installer" / "brand" / "heretic-studio.ico")', spec)
+        mac = (ROOT / "installer" / "build_macos_dmg.sh").read_text(encoding="utf-8")
+        self.assertIn("HereticStudio.icns", mac)
+        self.assertIn("CFBundleIconFile", mac)
+        linux = (ROOT / "installer" / "build_linux_installer.sh").read_text(encoding="utf-8")
+        self.assertIn("heretic-studio.png", linux)
+        self.assertIn("hicolor/256x256/apps", linux)
+        self.assertNotIn("\\x2f\\x6b\\xff", linux)
+        install = (ROOT / "installer" / "linux-install.sh").read_text(encoding="utf-8")
+        self.assertIn("Icon=$DEST/installer/brand/heretic-studio.png", install)
+        self.assertIn('Exec=python3 "$DEST/desktop.py"', install)
+        png = brand / "heretic-studio.png"
+        entry = _desktop_entry("Heretic Studio", '"/app/.venv/bin/python" "/app/desktop.py"', Path("/app"), png)
+        self.assertIn(f"Icon={png}", entry)
+        self.assertIn(".venv/bin/python", entry)
+        argv = windows_shortcut_argv(
+            Path("C:/shortcuts/Heretic Studio.lnk"),
+            Path("C:/Apps/desktop.py"),
+            Path("C:/Apps/.venv/Scripts/python.exe"),
+            brand / "heretic-studio.ico",
+        )
+        self.assertIn("IconLocation", argv[-1])
+        self.assertIn("heretic-studio.ico", argv[-1])
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "Heretic Studio.app"
+            icon_dir = dest / "installer" / "brand"
+            icon_dir.mkdir(parents=True)
+            shutil_src = brand / "heretic-studio.icns"
+            (icon_dir / "heretic-studio.icns").write_bytes(shutil_src.read_bytes())
+            (dest / "desktop.py").write_text("print('studio')\n", encoding="utf-8")
+            resources = _arrange_macos_bundle(dest)
+            self.assertTrue((resources / "HereticStudio.icns").is_file())
+            self.assertIn("CFBundleIconFile", (dest / "Contents" / "Info.plist").read_text(encoding="utf-8"))
+            self.assertIn("HereticStudio", (dest / "Contents" / "Info.plist").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

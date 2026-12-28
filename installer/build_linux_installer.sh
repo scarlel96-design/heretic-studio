@@ -49,20 +49,10 @@ exec python3 "$HERE/usr/src/installer/setup_app.py"
 EOF
 chmod +x "$APPDIR/AppRun"
 
-python3 - "$APPDIR/heretic-studio.png" <<'PY'
-import pathlib
-import struct
-import sys
-import zlib
-
-def chunk(tag, data):
-    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-
-width = height = 48
-raw = b"".join(b"\x00" + (b"\x2f\x6b\xff" * width) for _ in range(height))
-png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
-pathlib.Path(sys.argv[1]).write_bytes(png)
-PY
+cp "$ROOT/installer/brand/heretic-studio.png" "$APPDIR/heretic-studio.png"
+cp "$ROOT/installer/brand/heretic-studio.png" "$APPDIR/.DirIcon"
+mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+cp "$ROOT/installer/brand/heretic-studio.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/heretic-studio.png"
 
 write_format() {
   printf '%s\n' "$1" > "$DIST/linux-format.txt"

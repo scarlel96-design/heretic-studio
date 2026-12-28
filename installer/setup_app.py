@@ -44,6 +44,9 @@ PAYLOAD_ENTRIES = (
     "installer/setup_ui.html",
     "installer/setup_app.py",
     "installer/linux-install.sh",
+    "installer/brand/heretic-studio.png",
+    "installer/brand/heretic-studio.ico",
+    "installer/brand/heretic-studio.icns",
 )
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"hf_[A-Za-z0-9]{10,}"), "hf_[REDACTED]"),
@@ -472,18 +475,27 @@ def _load_webview() -> object:
     return webview
 
 
-def windows_shortcut_argv(lnk: Path, target: Path, python_exe: Path | None = None) -> list[str]:
+def windows_shortcut_argv(
+    lnk: Path,
+    target: Path,
+    python_exe: Path | None = None,
+    icon: Path | None = None,
+) -> list[str]:
     paths = [lnk, target] if python_exe is None else [lnk, target, python_exe]
+    if icon is not None:
+        paths.append(icon)
     for path in paths:
         if any(char in str(path) for char in ("'", "\n", "\r", '"')):
             raise InstallError("Shortcut path contains unsupported characters.")
     launch = target if python_exe is None else python_exe
     arguments = "" if python_exe is None else f"$s.Arguments = '\"{target}\"'; "
+    icon_line = "" if icon is None else f"$s.IconLocation = '{icon},0'; "
     script = (
         "$ws = New-Object -ComObject WScript.Shell; "
         f"$s = $ws.CreateShortcut('{lnk}'); "
         f"$s.TargetPath = '{launch}'; "
         f"{arguments}"
+        f"{icon_line}"
         f"$s.WorkingDirectory = '{target.parent}'; "
         "$s.Save()"
     )
@@ -579,15 +591,26 @@ def _shortcut_roots(platform_name: str, home: Path, environ: Mapping[str, str]) 
     return {"desktop": desktop, "start_menu": start, "app_launcher": launcher}
 
 
-def _desktop_entry(name: str, exec_arg: str, workdir: Path) -> str:
+def _brand_icon(payload: Path, name: str) -> Path | None:
+    candidate = payload / "installer" / "brand" / name
+    return candidate if candidate.is_file() else None
+
+
+def _desktop_entry(name: str, exec_arg: str, workdir: Path, icon: Path | None = None) -> str:
     if any(char in exec_arg for char in "\n\r"):
         raise InstallError("Launcher path is invalid.")
+    icon_line = ""
+    if icon is not None:
+        if any(char in str(icon) for char in "\n\r"):
+            raise InstallError("Launcher path is invalid.")
+        icon_line = f"Icon={icon}\n"
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
         f"Name={name}\n"
         f"Exec={exec_arg}\n"
         f"Path={workdir}\n"
+        f"{icon_line}"
         "Terminal=false\n"
         "Categories=Development;\n"
     )
@@ -614,7 +637,10 @@ def _write_shortcut(
         raise InstallError("Refusing to replace a directory with a shortcut.")
     if path.suffix == ".desktop":
         command = f'"{runtime}" "{target}"'
-        path.write_text(_desktop_entry("Heretic Studio", command, target.parent), encoding="utf-8")
+        path.write_text(
+            _desktop_entry("Heretic Studio", command, target.parent, _brand_icon(target.parent, "heretic-studio.png")),
+            encoding="utf-8",
+        )
         return
     if platform_name == "darwin":
         if path.exists():
@@ -624,7 +650,10 @@ def _write_shortcut(
     if shortcut_writer is not None:
         shortcut_writer(path, target)
         return
-    code = run_argv(windows_shortcut_argv(path, target, runtime), runner=runner)
+    code = run_argv(
+        windows_shortcut_argv(path, target, runtime, _brand_icon(target.parent, "heretic-studio.ico")),
+        runner=runner,
+    )
     if code != 0 or not path.exists():
         raise InstallError("Could not create the Windows shortcut.")
 
@@ -699,6 +728,11 @@ def _arrange_macos_bundle(dest: Path) -> Path:
         encoding="utf-8",
     )
     launcher.chmod(0o755)
+    icon_src = resources / "installer" / "brand" / "heretic-studio.icns"
+    icon_key = ""
+    if icon_src.is_file():
+        shutil.copyfile(icon_src, resources / "HereticStudio.icns")
+        icon_key = "<key>CFBundleIconFile</key><string>HereticStudio</string>\n"
     plist = dest / "Contents" / "Info.plist"
     plist.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -711,6 +745,7 @@ def _arrange_macos_bundle(dest: Path) -> Path:
         "<key>CFBundleVersion</key><string>0.3.2</string>\n"
         "<key>CFBundleShortVersionString</key><string>0.3.2</string>\n"
         "<key>CFBundleExecutable</key><string>launch</string>\n"
+        f"{icon_key}"
         "<key>CFBundlePackageType</key><string>APPL</string>\n"
         "<key>LSMinimumSystemVersion</key><string>11.0</string>\n"
         "<key>NSHighResolutionCapable</key><true/>\n"

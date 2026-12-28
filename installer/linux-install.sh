@@ -27,12 +27,18 @@ if [ -d "$SRC/backend" ]; then cp -a "$SRC/backend" "$DEST/"; fi
 if [ -d "$SRC/locales" ]; then cp -a "$SRC/locales" "$DEST/"; fi
 if [ -d "$SRC/installer" ]; then cp -a "$SRC/installer" "$DEST/"; fi
 
+ICON_LINE=""
+if [ -f "$DEST/installer/brand/heretic-studio.png" ]; then
+  ICON_LINE="Icon=$DEST/installer/brand/heretic-studio.png"
+fi
+
 cat > "$APPS/heretic-studio.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Heretic Studio
 Exec=python3 "$DEST/desktop.py"
 Path=$DEST
+$ICON_LINE
 Terminal=false
 Categories=Development;
 EOF

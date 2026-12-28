@@ -7,6 +7,7 @@ Writes PNGs under docs/installer/. Does not touch docs/screenshots/.
 from __future__ import annotations
 
 import json
+import tempfile
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -89,10 +90,13 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     server, port = _serve()
     options = Options()
+    profile = tempfile.mkdtemp(prefix="heretic-setup-chrome-")
     options.add_argument("--headless=new")
     options.add_argument("--disable-gpu")
+    options.add_argument("--disable-extensions")
     options.add_argument("--hide-scrollbars")
     options.add_argument("--force-device-scale-factor=1")
+    options.add_argument(f"--user-data-dir={profile}")
     options.set_capability("goog:loggingPrefs", {"browser": "ALL"})
     driver = webdriver.Chrome(options=options)
     report: dict = {"views": [], "console_errors": []}
@@ -128,6 +132,9 @@ def main() -> int:
                 )
                 print("SETUP_UI_NOT_READY", name, json.dumps(detail))
                 raise
+            driver.execute_script(
+                "document.querySelectorAll('[data-adguard-assistant-button]').forEach((node) => node.remove());"
+            )
             metrics = _metrics(driver)
             shot = OUT / name
             driver.save_screenshot(str(shot))

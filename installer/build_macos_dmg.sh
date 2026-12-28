@@ -21,6 +21,7 @@ find "$APP" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 
 python3 -m pip --version >/dev/null 2>&1 || python3 -m ensurepip --upgrade
 python3 -m pip install --disable-pip-version-check --target "$APP/Contents/Resources/vendor" "pywebview>=5.3,<7"
+cp "$ROOT/installer/brand/heretic-studio.icns" "$APP/Contents/Resources/HereticStudio.icns"
 
 cat > "$APP/Contents/MacOS/launch" <<'EOF'
 #!/bin/bash
@@ -43,6 +44,7 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 <key>CFBundleVersion</key><string>0.3.2</string>
 <key>CFBundleShortVersionString</key><string>0.3.2</string>
 <key>CFBundleExecutable</key><string>launch</string>
+<key>CFBundleIconFile</key><string>HereticStudio</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>NSHighResolutionCapable</key><true/>

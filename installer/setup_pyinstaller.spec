@@ -26,6 +26,9 @@ def _add(src: Path, dest: str) -> None:
 _add(root / "installer" / "setup_ui.html", "installer")
 _add(root / "installer" / "setup_app.py", "installer")
 _add(root / "installer" / "linux-install.sh", "installer")
+_add(root / "installer" / "brand" / "heretic-studio.png", "installer/brand")
+_add(root / "installer" / "brand" / "heretic-studio.ico", "installer/brand")
+_add(root / "installer" / "brand" / "heretic-studio.icns", "installer/brand")
 _add(root / "locales", "locales")
 _add(root / "backend", "backend")
 _add(root / "heretic_studio.html", ".")
@@ -71,6 +74,7 @@ exe = EXE(
     a.datas,
     [],
     name="Heretic-Studio-Setup-win-x64",
+    icon=str(root / "installer" / "brand" / "heretic-studio.ico"),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
