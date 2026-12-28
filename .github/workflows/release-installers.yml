@@ -97,7 +97,11 @@ jobs:
           if [ -n "$format_file" ]; then
             linux_format=$(tr -d '\r' < "$format_file")
           fi
-          sha256sum "$stage"/* > "$stage/../SHA256SUMS.txt"
+          # Hash from inside the stage so the names match the downloaded files.
+          (
+            cd "$stage"
+            sha256sum -- * > ../SHA256SUMS.txt
+          )
           mv "$stage/../SHA256SUMS.txt" "$stage/SHA256SUMS.txt"
           notes="release-notes.md"
           cp RELEASE_NOTES.md "$notes"
