@@ -1142,6 +1142,8 @@ def perform_install(request: InstallRequest) -> InstallResult:
     if request.python_version < (3, 10):
         raise InstallError("Python 3.10 or newer is required.")
     dest = normalize_destination(str(request.dest), allowed_root=request.allowed_root)
+    if request.platform_name == "darwin" and not dest.name.endswith(".app"):
+        raise InstallError("macOS installation path must end with .app.")
     if dest.exists():
         raise InstallError(_DEST_EXISTS)
     free = request.free_bytes if request.free_bytes is not None else free_bytes_at(dest)
@@ -1696,8 +1698,103 @@ def _as_bool(value: object) -> bool:
     return bool(value)
 
 
+def install_linux_fallback(
+    args: list[str],
+    *,
+    platform_name: str | None = None,
+    home: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    runner: Runner | None = None,
+    python_exe: str | None = None,
+) -> int:
+    """Install an extracted Linux archive through :func:`perform_install`.
+
+    This mode is Linux-only. It records ``install-manifest.json`` and
+    shortcut ownership, and a failure rolls back only the files this run
+    created. An existing destination is left untouched.
+    """
+    host = sys.platform if platform_name is None else platform_name
+    if host != "linux":
+        print("The Linux fallback installer only runs on Linux.", file=sys.stderr)
+        return 1
+    if len(args) != 1 or not isinstance(args[0], str) or not args[0].strip() or "\x00" in args[0]:
+        print("Usage: setup_app.py --install-linux-fallback <source-dir>", file=sys.stderr)
+        return 2
+    raw = Path(args[0].strip())
+    if not raw.is_absolute():
+        print("Source path must be absolute.", file=sys.stderr)
+        return 2
+    if _passes_through_symlink(raw):
+        print("Source path cannot pass through a symlink.", file=sys.stderr)
+        return 1
+    try:
+        source = raw.resolve()
+    except OSError as exc:
+        print(redact(str(exc)), file=sys.stderr)
+        return 1
+    if not source.is_dir():
+        print("Source path is not a directory.", file=sys.stderr)
+        return 1
+    required = (
+        "desktop.py",
+        "heretic_studio.html",
+        "backend/requirements.txt",
+        "SHA256SUMS.txt",
+    )
+    for name in required:
+        candidate = source / name
+        if candidate.is_symlink() or _passes_through_symlink(candidate) or not candidate.is_file():
+            print(f"Source archive is missing {name}.", file=sys.stderr)
+            return 1
+    base_home = Path.home() if home is None else home
+    env = os.environ if environ is None else environ
+    dest = default_install_dir("linux", home=base_home, environ=env)
+    if dest.exists() or dest.is_symlink():
+        print(_DEST_EXISTS, file=sys.stderr)
+        return 1
+    present = [
+        entry
+        for entry in PAYLOAD_ENTRIES
+        if (source / entry).exists() and not (source / entry).is_symlink()
+    ]
+    if "desktop.py" not in present or "heretic_studio.html" not in present:
+        print("The setup bundle is missing Heretic Studio files.", file=sys.stderr)
+        return 1
+    try:
+        sums_text = read_sha256sums_file(source / "SHA256SUMS.txt")
+        request = InstallRequest(
+            source_root=source,
+            dest=dest,
+            files=present,
+            required_bytes=payload_bytes(source, present),
+            platform_name="linux",
+            home=base_home,
+            environ=env,
+            desktop=False,
+            start_menu=False,
+            app_launcher=True,
+            install_heretic_llm=False,
+            accept_license=True,
+            runner=runner,
+            python_exe=python_exe or resolve_python_exe(),
+            python_version=(sys.version_info[0], sys.version_info[1]),
+            sums_text=sums_text,
+        )
+        result = perform_install(request)
+    except InstallError as exc:
+        print(redact(str(exc)), file=sys.stderr)
+        return 1
+    if result.manifest is None or not result.manifest.is_file():
+        print("The install manifest was not written.", file=sys.stderr)
+        return 1
+    print(f"Installed to {result.dest}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "--install-linux-fallback":
+        return install_linux_fallback(args[1:])
     if args and args[0] == "--uninstall":
         if len(args) < 2:
             print("Usage: setup_app.py --uninstall <install-dir>", file=sys.stderr)

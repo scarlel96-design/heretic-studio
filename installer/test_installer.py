@@ -46,6 +46,8 @@ from installer.setup_app import (  # noqa: E402
     resolve_python_exe,
     run_argv,
     runtime_probe,
+    install_linux_fallback,
+    main,
     shortcut_fingerprint,
     studio_exec,
     uninstall,
@@ -675,12 +677,10 @@ class InstallerSecurityTests(unittest.TestCase):
         self.assertIn("heretic-studio.png", linux)
         self.assertIn("hicolor/256x256/apps", linux)
         self.assertNotIn("\\x2f\\x6b\\xff", linux)
-        install = (ROOT / "installer" / "linux-install.sh").read_text(encoding="utf-8")
-        self.assertIn("Icon=$DEST/installer/brand/heretic-studio.png", install)
-        self.assertIn('"$DEST/.venv/bin/python"', install)
-        self.assertIn("-r \"$DEST/backend/requirements.txt\"", install)
-        self.assertIn("pywebview[pyside6]>=5.3,<7", install)
-        self.assertIn("PySide6", install)
+        install = (ROOT / "installer" / "linux-install.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertIn('exec python3 "$SRC/installer/setup_app.py" \\\n  --install-linux-fallback "$SRC"\n', install)
+        self.assertNotIn("pip install", install)
+        self.assertNotIn("cp -a", install)
         self.assertNotIn("pywebview[qt]", _uncommented(install))
         self.assertNotIn('Exec=python3 "$DEST/desktop.py"', install)
         png = brand / "heretic-studio.png"
@@ -1282,6 +1282,208 @@ class InstallerSecurityTests(unittest.TestCase):
             shortcut_argv = windows_shortcut_argv(windows.shortcuts[0], launcher)
             self.assertIn(str(launcher), shortcut_argv[-1])
 
+    def test_linux_fallback_records_manifest_and_uninstalls(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, home, dest = _fallback_source(root)
+            env = _install_environ(home)
+            code = install_linux_fallback(
+                [str(src)],
+                platform_name="linux",
+                home=home,
+                environ=env,
+                runner=_offline_runner,
+            )
+            self.assertEqual(code, 0, dest)
+            manifest_path = dest / "install-manifest.json"
+            self.assertTrue(manifest_path.is_file())
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertIn("shortcut_ownership", manifest)
+            self.assertTrue(manifest["shortcut_ownership"])
+            shortcut = home / ".local" / "share" / "applications" / "heretic-studio.desktop"
+            self.assertEqual(set(manifest["shortcut_ownership"]), {str(shortcut)})
+            self.assertTrue(shortcut.is_file())
+
+            api = SetupAPI()
+            with patch("installer.setup_app.sys.platform", "linux"), patch.dict(os.environ, env):
+                gui = api.uninstall_existing({"dest": str(dest)})
+            self.assertTrue(gui["ok"], gui)
+            self.assertFalse(dest.exists())
+            self.assertFalse(shortcut.exists())
+
+            code = install_linux_fallback(
+                [str(src)],
+                platform_name="linux",
+                home=home,
+                environ=env,
+                runner=_offline_runner,
+            )
+            self.assertEqual(code, 0)
+            self.assertTrue(shortcut.is_file())
+            with patch("installer.setup_app.sys.platform", "linux"), patch.dict(os.environ, env):
+                self.assertEqual(main(["--uninstall", str(dest)]), 0)
+            self.assertFalse(dest.exists())
+            self.assertFalse(shortcut.exists())
+
+    def test_linux_fallback_checksum_and_foreign_shortcut_are_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, home, dest = _fallback_source(root)
+            env = _install_environ(home)
+            home.mkdir(parents=True)
+            keep = home / "notes.txt"
+            keep.write_text("keep", encoding="utf-8")
+            other_src, other_dest, _ = _tree(root / "other")
+            first = perform_install(_request(other_src, other_dest, home, app_launcher=True))
+            shortcut = first.shortcuts[0]
+            original = shortcut.read_bytes()
+            bad = _sums_for(src).replace(_sums_for(src).split()[0], "ab" * 32, 1)
+            (src / "SHA256SUMS.txt").write_bytes(bad.encode("ascii"))
+            code = install_linux_fallback(
+                [str(src)],
+                platform_name="linux",
+                home=home,
+                environ=env,
+                runner=_offline_runner,
+            )
+            self.assertEqual(code, 1)
+            self.assertFalse(dest.exists())
+            self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
+            self.assertEqual(keep.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(shortcut.read_bytes(), original)
+            self.assertTrue(first.dest.is_dir())
+
+            (src / "SHA256SUMS.txt").write_bytes(_sums_for(src).encode("ascii"))
+            code = install_linux_fallback(
+                [str(src)],
+                platform_name="linux",
+                home=home,
+                environ=env,
+                runner=_offline_runner,
+            )
+            self.assertEqual(code, 0)
+            self.assertNotEqual(shortcut.read_bytes(), original)
+            removed = _os_uninstall(first.dest, home)
+            self.assertNotIn(str(shortcut), removed)
+            self.assertTrue(shortcut.is_file())
+            self.assertTrue(dest.is_dir())
+            self.assertEqual(keep.read_text(encoding="utf-8"), "keep")
+
+    def test_linux_fallback_rejects_bad_invocation_and_existing_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, home, dest = _fallback_source(root)
+            env = _install_environ(home)
+            self.assertEqual(main(["--install-linux-fallback", str(src)]), 1)
+            self.assertFalse(dest.exists())
+            self.assertEqual(install_linux_fallback([], platform_name="linux"), 2)
+            self.assertEqual(install_linux_fallback(["/tmp/a", "/tmp/b"], platform_name="linux"), 2)
+            self.assertEqual(install_linux_fallback(["relative/archive"], platform_name="linux"), 2)
+            missing = root / "missing-archive"
+            self.assertEqual(
+                install_linux_fallback([str(missing)], platform_name="linux", home=home, environ=env),
+                1,
+            )
+            dest.mkdir(parents=True)
+            (dest / "user.txt").write_text("mine", encoding="utf-8")
+            code = install_linux_fallback(
+                [str(src)],
+                platform_name="linux",
+                home=home,
+                environ=env,
+                runner=_offline_runner,
+            )
+            self.assertEqual(code, 1)
+            self.assertEqual((dest / "user.txt").read_text(encoding="utf-8"), "mine")
+            self.assertFalse((dest / "install-manifest.json").exists())
+
+    def test_linux_release_composition_for_appimage_and_tarball(self) -> None:
+        script = (ROOT / "installer" / "build_linux_installer.sh").read_text(encoding="utf-8").replace("\r\n", "\n")
+        app_branch, tar_branch = script.split('echo "appimagetool failed', 1)
+        self.assertIn('rm -f "$DIST/install-heretic-studio.sh"', app_branch)
+        self.assertNotIn('cp "$ROOT/installer/linux-install.sh" "$DIST/install-heretic-studio.sh"', app_branch)
+        self.assertIn('write_format "appimage"', app_branch)
+        self.assertIn('cp "$ROOT/installer/linux-install.sh" "$STAGE/install-heretic-studio.sh"', tar_branch)
+        self.assertIn('cp "$STAGE/install-heretic-studio.sh" "$DIST/install-heretic-studio.sh"', tar_branch)
+        self.assertIn('write_format "tar.gz"', tar_branch)
+        workflow = (ROOT / ".github" / "workflows" / "release-installers.yml").read_text(encoding="utf-8")
+        self.assertIn('if [ "$linux_format" = "appimage" ]; then', workflow)
+        self.assertIn("name install-heretic-studio.sh -delete", workflow)
+        self.assertIn("xvfb-run -a python -m unittest installer.test_gui_smoke -v", workflow)
+        smoke = (ROOT / "installer" / "test_gui_smoke.py").read_text(encoding="utf-8")
+        self.assertIn("IMPORT_WEBVIEW_START", smoke)
+        self.assertIn("IMPORT_PYSIDE_START", smoke)
+        self.assertIn("create_window", smoke)
+        self.assertIn('webview.start(gui="qt")', smoke)
+        self.assertNotIn("webview.start", runtime_probe("linux"))
+        desktop = (ROOT / "desktop.py").read_text(encoding="utf-8")
+        self.assertIn("HERETIC_STUDIO_GUI_SMOKE", desktop)
+        self.assertIn('gui="qt"', desktop)
+
+    def test_macos_destination_must_be_an_app_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, _, home = _tree(root)
+            default = home / "Applications" / "Heretic Studio.app"
+            custom = root / "custom" / "Studio.app"
+            bare = root / "missing-parent" / "HereticStudio"
+            modes: list[int] = []
+            real_chmod = Path.chmod
+
+            def _spy(path: Path, mode: int) -> None:
+                modes.append(mode)
+                real_chmod(path, mode)
+
+            with patch.object(Path, "chmod", _spy):
+                installed = perform_install(_request(src, default, home, platform_name="darwin"))
+                custom_result = perform_install(_request(src, custom, home, platform_name="darwin"))
+            self.assertTrue(default.name.endswith(".app"))
+            self.assertEqual(installed.dest, default)
+            self.assertEqual(custom_result.dest.name, "Studio.app")
+            for result in (installed, custom_result):
+                launch = result.dest / "Contents" / "MacOS" / "launch"
+                plist = (result.dest / "Contents" / "Info.plist").read_text(encoding="utf-8")
+                self.assertTrue(launch.is_file())
+                self.assertIn("CFBundleExecutable", plist)
+                self.assertIn("<string>launch</string>", plist)
+                self.assertIn(".venv/bin/python", launch.read_text(encoding="utf-8"))
+            self.assertIn(0o755, modes)
+            with self.assertRaises(InstallError) as caught:
+                perform_install(_request(src, bare, home, platform_name="darwin"))
+            self.assertEqual(str(caught.exception), "macOS installation path must end with .app.")
+            self.assertFalse(bare.exists())
+            self.assertFalse(bare.parent.exists())
+
+    def test_setup_ui_retry_strings_keep_existing_keys(self) -> None:
+        html = (ROOT / "installer" / "setup_ui.html").read_text(encoding="utf-8")
+        self.assertIn("state.installRunning", html)
+        self.assertIn("if (state.error && !state.destExists && !state.installRunning)", html)
+        self.assertIn('t("retry")', html)
+        self.assertIn("Install already running.", html)
+        for label in (
+            "Retry",
+            "다시 시도",
+            "再試行",
+            "重试",
+            "Erneut versuchen",
+            "Reintentar",
+            "Réessayer",
+            "Tentar novamente",
+        ):
+            self.assertIn(label, html)
+        for existing in (
+            "설치 폴더가 이미 있습니다.",
+            "다른 경로 고르기",
+            "기존 설치를 제거하고 계속",
+            "Choose another path",
+            "errDestExists",
+            "uninstallContinue",
+        ):
+            self.assertIn(existing, html)
+
+    def test_setup_ui_failure_offers_back_and_retry(self) -> None:
+        _assert_setup_recovery(self)
+
 
 def _uncommented(script: str) -> str:
     return "\n".join(line for line in script.splitlines() if not line.strip().startswith("#"))
@@ -1321,6 +1523,287 @@ def _sums_for(src: Path) -> str:
         digest = hashlib.sha256((src / name).read_bytes()).hexdigest()
         lines.append(f"{digest}  {name}")
     return "\n".join(lines) + "\n"
+
+
+def _fallback_source(root: Path) -> tuple[Path, Path, Path]:
+    src, _, home = _tree(root)
+    (src / "SHA256SUMS.txt").write_bytes(_sums_for(src).encode("ascii"))
+    environ = _install_environ(home)
+    return src, home, default_install_dir("linux", home=home, environ=environ)
+
+
+_FAKE_SETUP_API = r"""
+window.__hereticFake = {
+  calls: [],
+  polls: [],
+  status: {
+    running: false,
+    progress: 0,
+    phase: "idle",
+    log: [],
+    error: "",
+    error_code: "",
+    done: false,
+    cancelled: false,
+    dest: "/tmp/heretic-studio"
+  }
+};
+window.pywebview = {
+  api: {
+    diagnostics: function () {
+      return Promise.resolve({
+        os: "Test", arch: "x64", python: "3.12", python_ok: true,
+        disk_free_bytes: 8000000000, gpu_name: "none", vram_mb: null, cuda: false, mps: false
+      });
+    },
+    defaults: function () {
+      return Promise.resolve({ dest: window.__hereticFake.status.dest });
+    },
+    locale_json: function () { return Promise.resolve({ error: "embedded" }); },
+    poll: function () {
+      var status = window.__hereticFake.status;
+      window.__hereticFake.polls.push(!!status.running);
+      return Promise.resolve({
+        running: !!status.running,
+        progress: status.progress,
+        phase: status.phase,
+        log: (status.log || []).slice(),
+        error: status.error,
+        error_code: status.error_code,
+        done: !!status.done,
+        cancelled: !!status.cancelled,
+        dest: status.dest
+      });
+    },
+    cancel: function () {
+      window.__hereticFake.calls.push("cancel");
+      return Promise.resolve({ ok: true });
+    },
+    begin_install: function () {
+      var status = window.__hereticFake.status;
+      window.__hereticFake.calls.push({ type: "begin", running: !!status.running });
+      if (status.running) {
+        return Promise.resolve({ ok: false, error: "Install already running." });
+      }
+      status.running = true;
+      status.progress = 8;
+      status.phase = "dependencies";
+      status.log = ["Checking Python and disk space."];
+      status.error = "";
+      status.error_code = "";
+      status.done = false;
+      status.cancelled = false;
+      return Promise.resolve({ ok: true });
+    }
+  }
+};
+"""
+
+
+def _button_script(text: str) -> str:
+    return (
+        "const button = [...document.querySelectorAll('button')]"
+        f".find((node) => node.textContent === {json.dumps(text)} && !node.disabled);"
+        "if (!button) return false; button.click(); return true;"
+    )
+
+
+def _begin_count_script() -> str:
+    return "return window.__hereticFake.calls.filter((item) => item && item.type === 'begin').length;"
+
+
+def _recovery_metrics_script() -> str:
+    return """
+const html = document.documentElement;
+const nav = document.getElementById('step-nav');
+const buttons = [...document.querySelectorAll('#actions button')].map((button) => {
+  button.scrollIntoView({ block: 'center', inline: 'nearest' });
+  const rect = button.getBoundingClientRect();
+  const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  return {
+    text: button.textContent,
+    top: rect.top,
+    bottom: rect.bottom,
+    left: rect.left,
+    right: rect.right,
+    width: rect.width,
+    height: rect.height,
+    inView: rect.top >= 0 && rect.bottom <= window.innerHeight && rect.left >= 0 && rect.right <= window.innerWidth,
+    hit: hit === button || (hit && button.contains(hit)),
+    disabled: button.disabled
+  };
+});
+return {
+  overflowX: html.scrollWidth > html.clientWidth + 1,
+  scrollWidth: html.scrollWidth,
+  clientWidth: html.clientWidth,
+  lang: html.lang,
+  errors: window.__pageErrors || [],
+  navDisplay: nav ? getComputedStyle(nav).display : '',
+  buttons: buttons
+};
+"""
+
+
+def _set_viewport(driver: object, width: int, height: int) -> None:
+    driver.set_window_size(width, height)  # type: ignore[attr-defined]
+    driver.execute_cdp_cmd(  # type: ignore[attr-defined]
+        "Emulation.setDeviceMetricsOverride",
+        {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600},
+    )
+
+
+def _assert_recovery_view(case: unittest.TestCase, driver: object, width: int, back: str, retry: str) -> None:
+    from selenium.webdriver.support.ui import WebDriverWait
+
+    _set_viewport(driver, width, 844)
+    WebDriverWait(driver, 8).until(
+        lambda item: item.execute_script(_button_script(retry).replace("button.click(); return true;", "return !!button;"))
+    )
+    metrics = driver.execute_script(_recovery_metrics_script())  # type: ignore[attr-defined]
+    case.assertFalse(metrics["overflowX"], metrics)
+    case.assertEqual(metrics["errors"], [], metrics)
+    case.assertEqual(metrics["navDisplay"], "none", metrics)
+    labels = {button["text"]: button for button in metrics["buttons"]}
+    for label in (back, retry):
+        case.assertIn(label, labels, metrics)
+        case.assertTrue(labels[label]["inView"], metrics)
+        case.assertTrue(labels[label]["hit"], metrics)
+        case.assertGreaterEqual(labels[label]["width"], 40, metrics)
+        case.assertGreaterEqual(labels[label]["height"], 32, metrics)
+    logs = driver.get_log("browser")  # type: ignore[attr-defined]
+    severe = [
+        str(entry.get("message", ""))
+        for entry in logs
+        if entry.get("level") == "SEVERE" and "favicon" not in str(entry.get("message", "")).lower()
+    ]
+    case.assertEqual(severe, [], severe)
+
+
+def _drive_to_install(driver: object, labels: tuple[str, str, str]) -> None:
+    from selenium.webdriver.support.ui import WebDriverWait
+
+    next_label, _install_label, _retry_label = labels
+    WebDriverWait(driver, 12).until(
+        lambda item: item.execute_script("return document.documentElement.dataset.i18nReady === '1'") is True
+    )
+    driver.execute_script("document.getElementById('license').click();")  # type: ignore[attr-defined]
+    driver.execute_script("document.getElementById('next-btn').click();")  # type: ignore[attr-defined]
+    WebDriverWait(driver, 8).until(lambda item: item.execute_script(_button_script(next_label)))
+    WebDriverWait(driver, 8).until(
+        lambda item: item.execute_script(_button_script(labels[1]).replace("button.click(); return true;", "return !!button;"))
+    )
+
+
+def _fail_install(driver: object, message: str, *, cancelled: bool) -> None:
+    driver.execute_script(  # type: ignore[attr-defined]
+        """
+        const status = window.__hereticFake.status;
+        status.running = false;
+        status.done = false;
+        status.cancelled = arguments[1];
+        status.error = arguments[0];
+        status.error_code = '';
+        status.phase = arguments[1] ? 'cancelled' : 'error';
+        status.progress = 0;
+        """,
+        message,
+        cancelled,
+    )
+
+
+def _assert_setup_recovery(case: unittest.TestCase) -> None:
+    try:
+        from selenium import webdriver
+        from selenium.webdriver.chrome.options import Options
+        from selenium.webdriver.support.ui import WebDriverWait
+    except Exception as exc:
+        raise unittest.SkipTest(f"selenium is unavailable: {exc}") from exc
+
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    class _Quiet(SimpleHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def handle(self) -> None:
+            try:
+                super().handle()
+            except (ConnectionResetError, BrokenPipeError, TimeoutError):
+                return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Quiet, directory=str(ROOT)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = int(server.server_address[1])
+    options = Options()
+    profile = tempfile.mkdtemp(prefix="heretic-setup-recovery-")
+    options.add_argument("--headless=new")
+    options.add_argument("--disable-gpu")
+    options.add_argument("--disable-extensions")
+    options.add_argument("--hide-scrollbars")
+    options.add_argument(f"--user-data-dir={profile}")
+    options.set_capability("goog:loggingPrefs", {"browser": "ALL"})
+    try:
+        driver = webdriver.Chrome(options=options)
+    except Exception as exc:
+        server.shutdown()
+        server.server_close()
+        raise unittest.SkipTest(f"Chrome did not start: {exc}") from exc
+    try:
+        driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": _FAKE_SETUP_API})
+        _set_viewport(driver, 1100, 800)
+        driver.get(f"http://127.0.0.1:{port}/installer/setup_ui.html?theme=light&lang=en")
+        _drive_to_install(driver, ("Continue", "Install", "Retry"))
+        driver.execute_script(
+            "const button = [...document.querySelectorAll('#actions button')].find((node) => node.textContent === 'Install');"
+            "button.click(); button.click();"
+        )
+        WebDriverWait(driver, 8).until(lambda item: item.execute_script(_begin_count_script()) == 1)
+        time.sleep(0.4)
+        case.assertEqual(driver.execute_script(_begin_count_script()), 1)
+        _fail_install(driver, "Could not download the release asset.", cancelled=False)
+        _assert_recovery_view(case, driver, 390, "Back", "Retry")
+        _assert_recovery_view(case, driver, 800, "Back", "Retry")
+        case.assertTrue(driver.execute_script(_button_script("Retry")))
+        WebDriverWait(driver, 8).until(lambda item: item.execute_script(_begin_count_script()) == 2)
+        begins = driver.execute_script(
+            "return window.__hereticFake.calls.filter((item) => item && item.type === 'begin');"
+        )
+        case.assertTrue(all(item["running"] is False for item in begins), begins)
+        case.assertTrue(driver.execute_script(_button_script("Cancel")))
+        case.assertIn("cancel", driver.execute_script("return window.__hereticFake.calls;"))
+        retry_while_running = driver.execute_script(
+            "return [...document.querySelectorAll('#actions button')].some((node) => node.textContent === 'Retry');"
+        )
+        case.assertFalse(retry_while_running)
+        _fail_install(driver, "Installation cancelled. Temporary files were removed.", cancelled=True)
+        WebDriverWait(driver, 8).until(
+            lambda item: item.execute_script(
+                "return [...document.querySelectorAll('#actions button')].some((node) => node.textContent === 'Retry');"
+            )
+            is True
+        )
+        case.assertFalse(driver.execute_script("return window.__hereticFake.status.running;"))
+        case.assertTrue(driver.execute_script(_button_script("Retry")))
+        WebDriverWait(driver, 8).until(lambda item: item.execute_script(_begin_count_script()) == 3)
+
+        driver.get_log("browser")
+        driver.get(f"http://127.0.0.1:{port}/installer/setup_ui.html?theme=light&lang=ko-KR")
+        _drive_to_install(driver, ("계속", "설치", "다시 시도"))
+        case.assertTrue(driver.execute_script(_button_script("설치")))
+        WebDriverWait(driver, 8).until(lambda item: item.execute_script(_begin_count_script()) == 1)
+        _fail_install(driver, "Could not download the release asset.", cancelled=False)
+        _assert_recovery_view(case, driver, 390, "뒤로", "다시 시도")
+        _assert_recovery_view(case, driver, 800, "뒤로", "다시 시도")
+        case.assertEqual(driver.execute_script("return document.documentElement.lang;"), "ko-KR")
+    finally:
+        driver.quit()
+        server.shutdown()
+        server.server_close()
 
 
 if __name__ == "__main__":
