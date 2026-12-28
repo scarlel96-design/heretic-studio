@@ -59,6 +59,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Python packaging tools
+        run: sudo apt-get update && sudo apt-get install -y python3-pip python3-venv
+
       - name: Build AppImage or tar.gz fallback
         run: bash installer/build_linux_installer.sh
 

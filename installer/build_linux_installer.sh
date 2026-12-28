@@ -25,6 +25,8 @@ copy_tree() {
 }
 
 copy_tree "$APPDIR/usr/src"
+python3 -m pip --version >/dev/null 2>&1 || python3 -m ensurepip --upgrade
+python3 -m pip install --disable-pip-version-check --target "$APPDIR/usr/src/vendor" "pywebview>=5.3,<7"
 
 cat > "$APPDIR/heretic-studio.desktop" <<'EOF'
 [Desktop Entry]
@@ -83,6 +85,7 @@ STAGE="$DIST/linux-stage"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 copy_tree "$STAGE"
+python3 -m pip install --disable-pip-version-check --target "$STAGE/vendor" "pywebview>=5.3,<7"
 cp "$ROOT/installer/linux-install.sh" "$STAGE/install-heretic-studio.sh"
 chmod +x "$STAGE/install-heretic-studio.sh"
 tar -czf "$ARCHIVE" -C "$STAGE" .

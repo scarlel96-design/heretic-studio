@@ -8,6 +8,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -22,14 +24,20 @@ from installer.setup_app import (  # noqa: E402
     InstallError,
     InstallRequest,
     PathEscapeError,
+    SetupAPI,
+    _remove_owned_dir,
+    _safe_rmtree,
     assert_https_url,
     default_install_dir,
     download_verified,
+    ensure_gui_runtime,
+    launch_argv,
     load_locale,
     normalize_destination,
     parse_sha256sums,
     perform_install,
     resolve_inside,
+    resolve_python_exe,
     run_argv,
     uninstall,
     verify_sha256_digest,
@@ -37,11 +45,20 @@ from installer.setup_app import (  # noqa: E402
 )
 
 
+def _offline_runner(argv: list[str]) -> int:
+    if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
+        raise AssertionError("commands must be an argv list")
+    return 0
+
+
 def _tree(root: Path) -> tuple[Path, Path, Path]:
     src = root / "src"
     src.mkdir(parents=True)
     (src / "desktop.py").write_text("print('heretic studio')\n", encoding="utf-8")
     (src / "heretic_studio.html").write_text("<!doctype html><title>Heretic Studio</title>\n", encoding="utf-8")
+    backend = src / "backend"
+    backend.mkdir()
+    (backend / "requirements.txt").write_text("fastapi>=0.115.0,<1.0.0\n", encoding="utf-8")
     dest = root / "out" / "HereticStudio"
     return src, dest, root / "home"
 
@@ -50,11 +67,12 @@ def _request(src: Path, dest: Path, home: Path, **overrides: object) -> InstallR
     values: dict[str, object] = {
         "source_root": src,
         "dest": dest,
-        "files": ["desktop.py", "heretic_studio.html"],
+        "files": ["desktop.py", "heretic_studio.html", "backend/requirements.txt"],
         "required_bytes": 64,
         "free_bytes": 8_000_000,
         "platform_name": "linux",
         "home": home,
+        "runner": _offline_runner,
         "environ": {
             "HERETIC_DESKTOP": str(home / "Desktop"),
             "XDG_DATA_HOME": str(home / ".local" / "share"),
@@ -118,7 +136,12 @@ class InstallerSecurityTests(unittest.TestCase):
             src, install_dest, home = _tree(Path(tmp) / "install")
             file_digest = hashlib.sha256((src / "desktop.py").read_bytes()).hexdigest()
             html_digest = hashlib.sha256((src / "heretic_studio.html").read_bytes()).hexdigest()
-            tree_sums = f"{file_digest}  desktop.py\n{html_digest}  heretic_studio.html\n"
+            req_digest = hashlib.sha256((src / "backend" / "requirements.txt").read_bytes()).hexdigest()
+            tree_sums = (
+                f"{file_digest}  desktop.py\n"
+                f"{html_digest}  heretic_studio.html\n"
+                f"{req_digest}  backend/requirements.txt\n"
+            )
             result = perform_install(_request(src, install_dest, home, sums_text=tree_sums))
             self.assertEqual((result.dest / "desktop.py").read_bytes(), (src / "desktop.py").read_bytes())
 
@@ -231,8 +254,11 @@ class InstallerSecurityTests(unittest.TestCase):
 
             def _runner(argv: list[str]) -> int:
                 self.assertIsInstance(argv, list)
-                self.assertIn("heretic-llm", argv)
-                return 1
+                if "heretic-llm" in argv:
+                    self.assertIn(".venv", argv[0])
+                    self.assertNotIn("Heretic-Studio-Setup", argv[0])
+                    return 1
+                return 0
 
             with self.assertRaises(InstallError):
                 perform_install(_request(src, dest, home, install_heretic_llm=True, runner=_runner))
@@ -296,6 +322,260 @@ class InstallerSecurityTests(unittest.TestCase):
             self.assertIn(code, html)
         for banned in ("#a855f7", "#ec4899", "#d946ef", "#c026d3", "linear-gradient"):
             self.assertNotIn(banned, lowered)
+
+    def test_backend_runtime_is_required_before_success(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            calls: list[list[str]] = []
+
+            def _runner(argv: list[str]) -> int:
+                calls.append(list(argv))
+                return 0
+
+            result = perform_install(_request(src, dest, home, desktop=True, runner=_runner))
+            self.assertTrue(any(len(argv) >= 3 and argv[1:3] == ["-m", "venv"] for argv in calls))
+            self.assertTrue(any("-r" in argv and any(part.endswith("requirements.txt") for part in argv) for argv in calls))
+            desktop = home / "Desktop" / "heretic-studio.desktop"
+            text = desktop.read_text(encoding="utf-8")
+            self.assertIn(".venv", text)
+            self.assertIn("desktop.py", text)
+            self.assertNotIn('Exec=python3 "', text)
+            self.assertTrue(result.manifest and result.manifest.is_file())
+
+            src_missing, dest_missing, home_missing = _tree(root / "missing")
+            with self.assertRaises(InstallError):
+                perform_install(
+                    _request(
+                        src_missing,
+                        dest_missing,
+                        home_missing,
+                        files=["desktop.py", "heretic_studio.html"],
+                    )
+                )
+            self.assertFalse(dest_missing.exists())
+
+            src_fail, dest_fail, home_fail = _tree(root / "pip-fail")
+
+            def _fail_requirements(argv: list[str]) -> int:
+                if "-r" in argv:
+                    return 1
+                return 0
+
+            with self.assertRaises(InstallError):
+                perform_install(_request(src_fail, dest_fail, home_fail, runner=_fail_requirements))
+            self.assertFalse(dest_fail.exists())
+            self.assertFalse(list(dest_fail.parent.glob(".*.partial")))
+
+    def test_staging_symlink_is_not_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            precious = root / "precious"
+            precious.mkdir()
+            (precious / "note.txt").write_text("keep", encoding="utf-8")
+            dest.parent.mkdir(parents=True)
+            link = dest.parent / f"{dest.name}.partial"
+            try:
+                link.symlink_to(precious, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlinks are not available")
+            result = perform_install(_request(src, dest, home))
+            self.assertTrue(result.dest.is_dir())
+            self.assertEqual((precious / "note.txt").read_text(encoding="utf-8"), "keep")
+            self.assertTrue(link.is_symlink())
+            _remove_owned_dir(link, "not-the-owner")
+            self.assertEqual((precious / "note.txt").read_text(encoding="utf-8"), "keep")
+            with self.assertRaises(InstallError):
+                _safe_rmtree(link)
+            self.assertTrue((precious / "note.txt").is_file())
+
+    def test_shortcut_failure_rolls_back_created_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+
+            def _writer(path: Path, _target: Path) -> None:
+                if "Start Menu" in str(path):
+                    raise InstallError("start menu failed")
+                path.write_text("shortcut", encoding="utf-8")
+
+            with self.assertRaises(InstallError):
+                perform_install(
+                    _request(
+                        src,
+                        dest,
+                        home,
+                        platform_name="win32",
+                        desktop=True,
+                        start_menu=True,
+                        shortcut_writer=_writer,
+                    )
+                )
+            self.assertFalse(dest.exists())
+            desktop = (home / "Desktop").resolve()
+            self.assertFalse(list(desktop.glob("*.lnk")))
+
+    def test_cancel_after_heretic_llm_rolls_back(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dest, home = _tree(Path(tmp))
+            from installer.setup_app import CancelToken
+
+            token = CancelToken()
+
+            def _runner(argv: list[str]) -> int:
+                if "heretic-llm" in argv:
+                    token.cancel()
+                    return 0
+                return 0
+
+            with self.assertRaises(InstallCancelled):
+                perform_install(
+                    _request(src, dest, home, install_heretic_llm=True, runner=_runner, cancel=token)
+                )
+            self.assertFalse(dest.exists())
+            self.assertFalse((dest / "install-manifest.json").exists())
+
+    def test_desktop_symlink_is_not_followed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            apps = home / ".local" / "share" / "applications"
+            apps.mkdir(parents=True)
+            other = apps / "other-app.desktop"
+            other.write_text("OTHER", encoding="utf-8")
+            link = apps / "heretic-studio.desktop"
+            try:
+                link.symlink_to("other-app.desktop")
+            except OSError:
+                self.skipTest("symlinks are not available")
+            result = perform_install(_request(src, dest, home, app_launcher=True))
+            self.assertEqual(other.read_text(encoding="utf-8"), "OTHER")
+            self.assertNotEqual(link.read_text(encoding="utf-8"), "OTHER")
+            self.assertIn(".venv", link.read_text(encoding="utf-8"))
+            uninstall(result.dest)
+            self.assertEqual(other.read_text(encoding="utf-8"), "OTHER")
+            self.assertFalse(link.exists())
+
+    def test_frozen_setup_uses_a_real_python(self) -> None:
+        fake = r"C:\Program Files\HereticStudio\Heretic-Studio-Setup-win-x64.exe"
+        real = r"C:\Python312\python.exe"
+        found = resolve_python_exe(
+            frozen=True,
+            executable=fake,
+            which=lambda name: real if name == "python" else None,
+            platform_name="win32",
+        )
+        self.assertEqual(found, real)
+        with self.assertRaises(InstallError):
+            resolve_python_exe(
+                frozen=True,
+                executable=fake,
+                which=lambda name: fake,
+                platform_name="win32",
+            )
+        self.assertEqual(resolve_python_exe(frozen=False, executable=real), real)
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = Path(tmp)
+            windows_argv = launch_argv(payload, "win32")
+            linux_argv = launch_argv(payload, "linux")
+        self.assertEqual(windows_argv[0], str(payload / ".venv" / "Scripts" / "python.exe"))
+        self.assertEqual(linux_argv[0], str(payload / ".venv" / "bin" / "python"))
+        self.assertTrue(windows_argv[1].endswith("desktop.py"))
+        self.assertNotIn("Heretic-Studio-Setup", windows_argv[0])
+
+    def test_macos_launcher_is_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, _, home = _tree(root)
+            dest = root / "out" / "Heretic Studio.app"
+            modes: list[int] = []
+            real_chmod = Path.chmod
+
+            def _spy(self: Path, mode: int) -> None:
+                modes.append(mode)
+                real_chmod(self, mode)
+
+            with patch.object(Path, "chmod", _spy):
+                result = perform_install(_request(src, dest, home, platform_name="darwin"))
+            launch = result.dest / "Contents" / "MacOS" / "launch"
+            text = launch.read_text(encoding="utf-8")
+            self.assertIn(".venv/bin/python", text)
+            self.assertNotIn("exec python3 ", text)
+            self.assertIn(0o755, modes)
+            self.assertTrue((result.payload_dir / "desktop.py").is_file())
+
+    def test_gui_runtime_is_prepared_when_pywebview_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            calls: list[list[str]] = []
+
+            def _runner(argv: list[str]) -> int:
+                calls.append(list(argv))
+                return 0
+
+            def _missing() -> object:
+                raise ImportError("pywebview is not installed")
+
+            runtime = ensure_gui_runtime(
+                python_exe=sys.executable,
+                runner=_runner,
+                venv_parent=Path(tmp),
+                importer=_missing,
+                platform_name="linux",
+            )
+            self.assertIsNotNone(runtime)
+            self.assertTrue(any("pywebview>=5.3,<7" in part for argv in calls for part in argv))
+            self.assertIsNone(
+                ensure_gui_runtime(
+                    python_exe=sys.executable,
+                    runner=_runner,
+                    venv_parent=Path(tmp) / "ready",
+                    importer=lambda: object(),
+                )
+            )
+            fake = str(Path(tmp) / "Heretic-Studio-Setup-win-x64.exe")
+            with self.assertRaises(InstallError):
+                ensure_gui_runtime(
+                    python_exe=fake,
+                    runner=_runner,
+                    venv_parent=Path(tmp) / "frozen",
+                    importer=_missing,
+                    frozen_executable=fake,
+                )
+        for name in ("build_macos_dmg.sh", "build_linux_installer.sh"):
+            text = (ROOT / "installer" / name).read_text(encoding="utf-8")
+            self.assertIn("--target", text)
+            self.assertIn("vendor", text)
+            self.assertIn("pywebview>=5.3,<7", text)
+
+    def test_close_waits_until_rollback_finishes(self) -> None:
+        api = SetupAPI()
+        finished = threading.Event()
+
+        def _worker() -> None:
+            try:
+                while True:
+                    api._cancel.checkpoint()
+                    time.sleep(0.01)
+            except InstallCancelled:
+                finished.set()
+
+        api._thread = threading.Thread(target=_worker)
+        api._thread.start()
+
+        class _Window:
+            def __init__(self) -> None:
+                self.after_worker = False
+
+            def destroy(self) -> None:
+                self.after_worker = finished.is_set() and not api._thread.is_alive()
+
+        window = _Window()
+        api.attach(window)
+        self.assertTrue(api.close())
+        self.assertTrue(finished.is_set())
+        self.assertFalse(api._thread.is_alive())
+        self.assertTrue(window.after_worker)
 
 
 if __name__ == "__main__":

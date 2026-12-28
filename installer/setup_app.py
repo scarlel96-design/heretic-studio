@@ -118,6 +118,7 @@ class InstallResult:
     payload_dir: Path
     shortcuts: list[Path] = field(default_factory=list)
     manifest: Path | None = None
+    platform_name: str = "linux"
 
 
 def redact(text: str) -> str:
@@ -266,6 +267,8 @@ def download_verified(
     try:
         data = fetch(url) if fetch is not None else urllib_fetch(url)
         partial.parent.mkdir(parents=True, exist_ok=True)
+        if partial.is_symlink():
+            partial.unlink()
         partial.write_bytes(data)
         sums = parse_sha256sums(sums_text)
         expected = sums.get(member_name)
@@ -350,14 +353,137 @@ def heretic_llm_argv(python_exe: str) -> list[str]:
     return [python_exe, "-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "heretic-llm"]
 
 
-def windows_shortcut_argv(lnk: Path, target: Path) -> list[str]:
-    for path in (lnk, target):
+def venv_interpreter(venv_dir: Path, platform_name: str) -> Path:
+    """Path of the interpreter a newly created virtual environment will contain."""
+    if platform_name == "win32":
+        return venv_dir / "Scripts" / "python.exe"
+    return venv_dir / "bin" / "python"
+
+
+def resolve_python_exe(
+    *,
+    frozen: bool | None = None,
+    executable: str | None = None,
+    which: Callable[[str], str | None] | None = None,
+    platform_name: str | None = None,
+) -> str:
+    """Return a real Python interpreter.
+
+    A frozen setup executable is not a Python runtime. Studio and pip must not
+    be started with ``sys.executable`` in that case.
+    """
+    is_frozen = bool(getattr(sys, "frozen", False) if frozen is None else frozen)
+    current = executable if executable is not None else sys.executable
+    if not is_frozen:
+        return current
+    finder = which or shutil.which
+    host = platform_name or sys.platform
+    names = ("python", "python3", "py") if host == "win32" else ("python3", "python")
+    current_path = Path(current).resolve()
+    for name in names:
+        found = finder(name)
+        if not found:
+            continue
+        if Path(found).resolve() == current_path:
+            continue
+        return found
+    raise InstallError(
+        "Python 3.10 or newer was not found. The setup executable cannot run Studio or pip."
+    )
+
+
+def launch_argv(payload_dir: Path, platform_name: str) -> list[str]:
+    """Launch Studio with the install runtime, never with the setup executable."""
+    script = resolve_inside(payload_dir, "desktop.py")
+    runtime = venv_interpreter(payload_dir / ".venv", platform_name)
+    frozen = sys.executable if getattr(sys, "frozen", False) else None
+    if frozen and runtime.resolve() == Path(frozen).resolve():
+        raise InstallError("Refusing to use the setup executable as Python.")
+    return [str(runtime), str(script)]
+
+
+def prepare_gui_runtime(
+    *,
+    python_exe: str,
+    runner: Runner | None,
+    venv_parent: Path,
+    platform_name: str | None = None,
+    frozen_executable: str | None = None,
+) -> Path:
+    """Create a private venv that can import pywebview."""
+    frozen = frozen_executable if frozen_executable is not None else (
+        sys.executable if getattr(sys, "frozen", False) else None
+    )
+    if frozen and Path(python_exe).resolve() == Path(frozen).resolve():
+        raise InstallError("Refusing to use the setup executable as Python.")
+    host = platform_name or sys.platform
+    venv_dir = venv_parent / "setup-gui"
+    code = run_argv([python_exe, "-m", "venv", str(venv_dir)], runner=runner)
+    if code != 0:
+        raise InstallError("Could not prepare the setup GUI runtime.")
+    runtime = venv_interpreter(venv_dir, host)
+    code = run_argv(
+        [str(runtime), "-m", "pip", "install", "--disable-pip-version-check", "pywebview>=5.3,<7"],
+        runner=runner,
+    )
+    if code != 0:
+        raise InstallError("Could not install pywebview for the setup window.")
+    return runtime
+
+
+def ensure_gui_runtime(
+    *,
+    python_exe: str,
+    runner: Runner | None,
+    venv_parent: Path,
+    importer: Callable[[], object] | None = None,
+    platform_name: str | None = None,
+    frozen_executable: str | None = None,
+) -> Path | None:
+    """Return a replacement interpreter when pywebview is missing.
+
+    ``None`` means the current interpreter can already import the GUI runtime.
+    """
+    load = importer or _load_webview
+    try:
+        load()
+    except ImportError:
+        return prepare_gui_runtime(
+            python_exe=python_exe,
+            runner=runner,
+            venv_parent=venv_parent,
+            platform_name=platform_name,
+            frozen_executable=frozen_executable,
+        )
+    return None
+
+
+def _load_webview() -> object:
+    try:
+        import webview
+    except ImportError:
+        webview = None
+    if webview is not None:
+        return webview
+    vendor = bundle_root() / "vendor"
+    if vendor.is_dir() and str(vendor) not in sys.path:
+        sys.path.insert(0, str(vendor))
+    import webview  # type: ignore[no-redef]
+    return webview
+
+
+def windows_shortcut_argv(lnk: Path, target: Path, python_exe: Path | None = None) -> list[str]:
+    paths = [lnk, target] if python_exe is None else [lnk, target, python_exe]
+    for path in paths:
         if any(char in str(path) for char in ("'", "\n", "\r", '"')):
             raise InstallError("Shortcut path contains unsupported characters.")
+    launch = target if python_exe is None else python_exe
+    arguments = "" if python_exe is None else f"$s.Arguments = '\"{target}\"'; "
     script = (
         "$ws = New-Object -ComObject WScript.Shell; "
         f"$s = $ws.CreateShortcut('{lnk}'); "
-        f"$s.TargetPath = '{target}'; "
+        f"$s.TargetPath = '{launch}'; "
+        f"{arguments}"
         f"$s.WorkingDirectory = '{target.parent}'; "
         "$s.Save()"
     )
@@ -370,11 +496,6 @@ def windows_shortcut_argv(lnk: Path, target: Path) -> list[str]:
         "-Command",
         script,
     ]
-
-
-def launch_argv(payload_dir: Path, python_exe: str) -> list[str]:
-    script = resolve_inside(payload_dir, "desktop.py")
-    return [python_exe, str(script)]
 
 
 def reveal_argv(path: Path, platform_name: str) -> list[str]:
@@ -472,6 +593,12 @@ def _desktop_entry(name: str, exec_arg: str, workdir: Path) -> str:
     )
 
 
+def _unlink_leaf_symlink(path: Path) -> None:
+    """Remove a final symlink without following it to another launcher."""
+    if path.is_symlink():
+        path.unlink()
+
+
 def _write_shortcut(
     path: Path,
     target: Path,
@@ -479,31 +606,42 @@ def _write_shortcut(
     platform_name: str,
     runner: Runner | None,
     shortcut_writer: ShortcutWriter | None,
+    runtime: Path,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    _unlink_leaf_symlink(path)
+    if path.exists() and path.is_dir():
+        raise InstallError("Refusing to replace a directory with a shortcut.")
     if path.suffix == ".desktop":
-        command = f'python3 "{target}"' if target.name == "desktop.py" else f'"{target}"'
+        command = f'"{runtime}" "{target}"'
         path.write_text(_desktop_entry("Heretic Studio", command, target.parent), encoding="utf-8")
         return
     if platform_name == "darwin":
-        if path.exists() or path.is_symlink():
+        if path.exists():
             path.unlink()
         path.symlink_to(target)
         return
     if shortcut_writer is not None:
         shortcut_writer(path, target)
         return
-    code = run_argv(windows_shortcut_argv(path, target), runner=runner)
+    code = run_argv(windows_shortcut_argv(path, target, runtime), runner=runner)
     if code != 0 or not path.exists():
         raise InstallError("Could not create the Windows shortcut.")
 
 
-def apply_shortcuts(request: InstallRequest, payload_dir: Path, dest: Path) -> tuple[list[Path], list[Path]]:
+def apply_shortcuts(
+    request: InstallRequest,
+    payload_dir: Path,
+    dest: Path,
+    runtime: Path,
+    created: list[Path] | None = None,
+) -> tuple[list[Path], list[Path]]:
     home = request.home or Path.home()
     environ = request.environ or {}
     roots = _shortcut_roots(request.platform_name, home, environ)
     target = resolve_inside(payload_dir, "desktop.py")
-    created: list[Path] = []
+    if created is None:
+        created = []
     plans: list[tuple[str, Path]] = []
     if request.desktop:
         filename = "Heretic Studio.lnk" if request.platform_name == "win32" else "heretic-studio.desktop"
@@ -521,15 +659,21 @@ def apply_shortcuts(request: InstallRequest, payload_dir: Path, dest: Path) -> t
         else:
             plans.append(("app_launcher", roots["app_launcher"] / "heretic-studio.desktop"))
     for kind, path in plans:
-        safe = resolve_inside(roots[kind], path)
+        safe = resolve_inside(roots[kind], path, follow_symlinks=False)
         link_target = dest if request.platform_name == "darwin" else target
-        _write_shortcut(
-            safe,
-            link_target,
-            platform_name=request.platform_name,
-            runner=request.runner,
-            shortcut_writer=request.shortcut_writer,
-        )
+        try:
+            _write_shortcut(
+                safe,
+                link_target,
+                platform_name=request.platform_name,
+                runner=request.runner,
+                shortcut_writer=request.shortcut_writer,
+                runtime=runtime,
+            )
+        except Exception:
+            if safe.exists() or safe.is_symlink():
+                created.append(safe)
+            raise
         created.append(safe)
     return created, [roots[name] for name in ("desktop", "start_menu", "app_launcher")]
 
@@ -541,7 +685,7 @@ def _arrange_macos_bundle(dest: Path) -> Path:
     resources.mkdir(parents=True, exist_ok=True)
     macos.mkdir(parents=True, exist_ok=True)
     for child in list(dest.iterdir()):
-        if child.name == "Contents":
+        if child.name in {"Contents", _OWNER_MARKER}:
             continue
         target = resolve_inside(resources, child.name)
         if target.exists():
@@ -551,9 +695,10 @@ def _arrange_macos_bundle(dest: Path) -> Path:
     launcher.write_text(
         "#!/bin/bash\n"
         'ROOT="$(cd "$(dirname "$0")/../Resources" && pwd)"\n'
-        'exec python3 "$ROOT/desktop.py"\n',
+        'exec "$ROOT/.venv/bin/python" "$ROOT/desktop.py"\n',
         encoding="utf-8",
     )
+    launcher.chmod(0o755)
     plist = dest / "Contents" / "Info.plist"
     plist.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -578,31 +723,149 @@ def _arrange_macos_bundle(dest: Path) -> Path:
 def _write_windows_uninstall(dest: Path) -> None:
     (dest / "uninstall.cmd").write_text(
         "@echo off\r\n"
-        "python \"%~dp0installer\\setup_app.py\" --uninstall \"%~dp0.\"\r\n",
+        "\"%~dp0.venv\\Scripts\\python.exe\" \"%~dp0installer\\setup_app.py\" --uninstall \"%~dp0.\"\r\n",
         encoding="utf-8",
     )
 
 
-def _safe_rmtree(path: Path) -> None:
-    resolved = path.resolve()
-    if resolved.parent == resolved:
+_OWNER_MARKER = ".heretic-setup-owned"
+
+
+def _passes_through_symlink(path: Path) -> bool:
+    if path.is_absolute():
+        current = Path(path.anchor)
+        parts = path.parts[1:]
+    else:
+        current = Path()
+        parts = path.parts
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def _mark_owned(path: Path) -> str:
+    if path.is_symlink() or _passes_through_symlink(path):
+        raise InstallError("Refusing to use a symlink as the staging directory.")
+    token = secrets.token_hex(16)
+    marker = path / _OWNER_MARKER
+    if marker.is_symlink():
+        raise InstallError("Refusing to use a symlink as the staging directory.")
+    marker.write_text(token, encoding="utf-8")
+    return token
+
+
+def _owned_directory(path: Path, token: str | None) -> bool:
+    if not token or path.is_symlink() or _passes_through_symlink(path) or not path.is_dir():
+        return False
+    marker = path / _OWNER_MARKER
+    if marker.is_symlink() or not marker.is_file():
+        return False
+    try:
+        recorded = marker.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return secrets.compare_digest(recorded, token)
+
+
+def _remove_owned_dir(path: Path, token: str | None) -> None:
+    """Delete a directory only when this run created it and it is not a symlink."""
+    if path.parent == path:
         raise InstallError("Refusing to delete a filesystem root.")
-    if not resolved.exists():
+    if not _owned_directory(path, token):
         return
-    shutil.rmtree(resolved)
+    shutil.rmtree(path)
 
 
-def _rollback(staging: Path | None, dest: Path | None, shortcuts: list[Path], committed: bool) -> None:
-    if staging is not None and staging.exists():
-        shutil.rmtree(staging, ignore_errors=True)
+def _safe_rmtree(path: Path) -> None:
+    if path.parent == path or _passes_through_symlink(path):
+        raise InstallError("Refusing to delete through a symlink.")
+    if path.is_symlink():
+        raise InstallError("Refusing to delete through a symlink.")
+    if not path.exists():
+        return
+    if not path.is_dir():
+        path.unlink()
+        return
+    shutil.rmtree(path)
+
+
+def _unlink_shortcut(path: Path) -> None:
+    try:
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            path.unlink()
+    except OSError:
+        pass
+
+
+def _rollback(
+    staging: Path | None,
+    dest: Path | None,
+    shortcuts: list[Path],
+    committed: bool,
+    token: str | None,
+) -> None:
     for shortcut in shortcuts:
+        _unlink_shortcut(shortcut)
+    if committed and dest is not None:
+        _remove_owned_dir(dest, token)
+    elif staging is not None:
+        _remove_owned_dir(staging, token)
+
+
+def _create_private_staging(dest: Path) -> tuple[Path, str]:
+    """Create a new staging directory. Never delete a path this run did not create."""
+    parent = dest.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    if parent.is_symlink() or _passes_through_symlink(parent):
+        raise InstallError("Install path cannot pass through a symlink.")
+    for _ in range(8):
+        candidate = parent / f".{dest.name}.{secrets.token_hex(8)}.partial"
+        if candidate.exists() or candidate.is_symlink():
+            continue
         try:
-            if shortcut.is_symlink() or shortcut.is_file():
-                shortcut.unlink()
-        except OSError:
-            pass
-    if committed and dest is not None and dest.exists():
-        shutil.rmtree(dest, ignore_errors=True)
+            candidate.mkdir(exist_ok=False)
+        except FileExistsError:
+            continue
+        if candidate.is_symlink() or not candidate.is_dir():
+            raise InstallError("Refusing to use a symlink as the staging directory.")
+        return candidate, _mark_owned(candidate)
+    raise InstallError("Could not create a private staging directory.")
+
+
+def _provision_backend(request: InstallRequest, payload_dir: Path) -> Path:
+    """Create the Studio runtime from ``backend/requirements.txt`` before success."""
+    requirements = payload_dir / "backend" / "requirements.txt"
+    if requirements.is_symlink() or _passes_through_symlink(requirements) or not requirements.is_file():
+        raise InstallError("backend/requirements.txt is missing. Setup was rolled back.")
+    requirements = resolve_inside(payload_dir, "backend/requirements.txt")
+    frozen = sys.executable if getattr(sys, "frozen", False) else None
+    if frozen and Path(request.python_exe).resolve() == Path(frozen).resolve():
+        raise InstallError("Refusing to use the setup executable as Python.")
+    venv_dir = payload_dir / ".venv"
+    if venv_dir.exists() or venv_dir.is_symlink() or _passes_through_symlink(venv_dir):
+        raise InstallError("Refusing to replace an existing runtime directory. Setup was rolled back.")
+    code = run_argv([request.python_exe, "-m", "venv", str(venv_dir)], runner=request.runner)
+    if code != 0:
+        raise InstallError("Could not create the Heretic Studio runtime. Setup was rolled back.")
+    runtime = venv_interpreter(venv_dir, request.platform_name)
+    code = run_argv(
+        [
+            str(runtime),
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            "--upgrade",
+            "-r",
+            str(requirements),
+        ],
+        runner=request.runner,
+    )
+    if code != 0:
+        raise InstallError("Could not install backend requirements. Setup was rolled back.")
+    return runtime
 
 
 def perform_install(request: InstallRequest) -> InstallResult:
@@ -624,14 +887,13 @@ def perform_install(request: InstallRequest) -> InstallResult:
             f"Not enough disk space. Need {request.required_bytes} bytes, {free} bytes free."
         )
     _progress(request, "dependencies", 8, "Python 3.10+ and free disk space are sufficient.")
-    staging = dest.parent / f"{dest.name}.partial"
+    staging: Path | None = None
+    owner_token: str | None = None
     committed = False
     shortcuts: list[Path] = []
     try:
         _checkpoint(request.cancel)
-        if staging.exists():
-            _safe_rmtree(staging)
-        staging.mkdir(parents=True)
+        staging, owner_token = _create_private_staging(dest)
         relatives = _iter_payload(request.source_root, request.files)
         _progress(request, "copy", 35, "Copying Heretic Studio files.")
         _copy_payload(request.source_root, staging, relatives, request.cancel)
@@ -647,13 +909,19 @@ def perform_install(request: InstallRequest) -> InstallResult:
             payload_dir = _arrange_macos_bundle(dest)
         if request.platform_name == "win32":
             _write_windows_uninstall(dest)
+        _progress(request, "dependencies", 76, "Installing backend requirements.")
+        runtime = _provision_backend(request, payload_dir)
+        _checkpoint(request.cancel)
         _progress(request, "shortcuts", 84, "Creating shortcuts.")
-        shortcuts, roots = apply_shortcuts(request, payload_dir, dest)
+        _roots_out: list[Path] = []
+        _, _roots_out = apply_shortcuts(request, payload_dir, dest, runtime, shortcuts)
+        roots = _roots_out
         if request.install_heretic_llm:
             _checkpoint(request.cancel)
-            code = run_argv(heretic_llm_argv(request.python_exe), runner=request.runner)
+            code = run_argv(heretic_llm_argv(str(runtime)), runner=request.runner)
             if code != 0:
                 raise InstallError("Optional heretic-llm install failed. Setup was rolled back.")
+            _checkpoint(request.cancel)
         manifest_path = payload_dir / "install-manifest.json"
         manifest_path.write_text(
             json.dumps(
@@ -670,9 +938,15 @@ def perform_install(request: InstallRequest) -> InstallResult:
             ),
             encoding="utf-8",
         )
-        return InstallResult(dest=dest, payload_dir=payload_dir, shortcuts=shortcuts, manifest=manifest_path)
+        return InstallResult(
+            dest=dest,
+            payload_dir=payload_dir,
+            shortcuts=list(shortcuts),
+            manifest=manifest_path,
+            platform_name=request.platform_name,
+        )
     except Exception:
-        _rollback(None if committed else staging, dest, shortcuts, committed)
+        _rollback(staging, dest, shortcuts, committed, owner_token)
         raise
 
 
@@ -689,9 +963,12 @@ def uninstall(dest: Path) -> list[str]:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise InstallError("The install manifest is unreadable.") from exc
-    install_dir = Path(str(manifest.get("install_dir", ""))).resolve()
-    if dest.resolve() != install_dir:
+    recorded = Path(str(manifest.get("install_dir", "")))
+    if _passes_through_symlink(recorded) or _passes_through_symlink(dest):
+        raise InstallError("Refusing to delete through a symlink.")
+    if dest.resolve() != recorded.resolve():
         raise InstallError("Uninstall path does not match the manifest.")
+    install_dir = recorded
     roots = [Path(str(item)) for item in manifest.get("shortcut_roots", [])]
     checked: list[Path] = []
     for item in manifest.get("shortcuts", []):
@@ -906,7 +1183,7 @@ class SetupAPI:
             cancelled=False,
             dest=str(dest),
         )
-        self._thread = threading.Thread(target=self._run_install, args=(raw, dest), daemon=True)
+        self._thread = threading.Thread(target=self._run_install, args=(raw, dest), daemon=False)
         self._thread.start()
         return {"ok": True}
 
@@ -935,6 +1212,7 @@ class SetupAPI:
                 accept_license=True,
                 cancel=self._cancel,
                 applications_writable=writable,
+                python_exe=resolve_python_exe(),
             )
             self._set(progress=55, phase="verify")
             self._log("Verifying copied files.")
@@ -952,10 +1230,19 @@ class SetupAPI:
     def launch(self) -> dict[str, object]:
         if self._result is None:
             return {"ok": False, "error": "Heretic Studio is not installed yet."}
-        code = run_argv(launch_argv(self._result.payload_dir, sys.executable))
+        code = run_argv(launch_argv(self._result.payload_dir, self._result.platform_name))
         if code != 0:
             return {"ok": False, "error": "Could not launch Heretic Studio."}
         return {"ok": True}
+
+    def cancel_and_join(self) -> None:
+        """Cancel an in-progress install and wait until rollback has finished."""
+        worker = self._thread
+        if worker is None or not worker.is_alive():
+            return
+        self._cancel.cancel()
+        if threading.current_thread() is not worker:
+            worker.join()
 
     def reveal(self) -> dict[str, object]:
         if self._result is None:
@@ -983,6 +1270,7 @@ class SetupAPI:
         return self._maximized
 
     def close(self) -> bool:
+        self.cancel_and_join()
         if self._window is None:
             return False
         self._window.destroy()
@@ -1015,10 +1303,23 @@ def main(argv: list[str] | None = None) -> int:
         print("setup_ui.html is missing from the setup bundle.", file=sys.stderr)
         return 1
     try:
-        import webview
-    except ImportError:
-        print("pywebview is not installed. The preview page is installer/setup_ui.html.", file=sys.stderr)
+        reexec = ensure_gui_runtime(
+            python_exe=resolve_python_exe(),
+            runner=None,
+            venv_parent=Path.home() / ".local" / "share" / "heretic-studio",
+        )
+    except InstallError as exc:
+        print(redact(str(exc)), file=sys.stderr)
         return 1
+    if reexec is not None:
+        if os.environ.get("HERETIC_SETUP_GUI_REEXEC") == "1":
+            print("pywebview is still missing after preparing the GUI runtime.", file=sys.stderr)
+            return 1
+        script = str(Path(__file__).resolve())
+        env = dict(os.environ)
+        env["HERETIC_SETUP_GUI_REEXEC"] = "1"
+        os.execve(str(reexec), [str(reexec), script, *args], env)
+    import webview
     api = SetupAPI()
     window = webview.create_window(
         title="Heretic Studio Setup",
@@ -1032,7 +1333,17 @@ def main(argv: list[str] | None = None) -> int:
         resizable=True,
     )
     api.attach(window)
+
+    def _on_closing() -> bool:
+        api.cancel_and_join()
+        return True
+
+    events = getattr(window, "events", None)
+    closing = getattr(events, "closing", None)
+    if closing is not None:
+        closing += _on_closing
     webview.start(debug=False)
+    api.cancel_and_join()
     return 0
 
 
