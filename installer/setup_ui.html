@@ -14,6 +14,15 @@
       var dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
       if (dark) document.documentElement.classList.add("dark");
       document.documentElement.dataset.theme = theme;
+      var chrome = params.get("chrome");
+      if (chrome !== "mac" && chrome !== "windows" && chrome !== "linux") {
+        var platform = navigator.platform || "";
+        var agent = navigator.userAgent || "";
+        if (/Mac|iPhone|iPad/.test(platform) || /Mac OS X/.test(agent)) chrome = "mac";
+        else if (/Linux/.test(platform) || /Linux/.test(agent)) chrome = "linux";
+        else chrome = "windows";
+      }
+      document.documentElement.dataset.chrome = chrome;
       var lang = params.get("lang") || "en";
       document.documentElement.lang = lang;
       window.__pageErrors = [];
@@ -119,6 +128,31 @@
       padding: 2px 6px;
       flex: none;
     }
+    .traffic { display: none; align-items: center; gap: 8px; padding-left: 12px; flex: none; }
+    html[data-chrome="mac"] .traffic { display: flex; }
+    html[data-chrome="mac"] .wins { display: none; }
+    html[data-chrome="mac"] .drag { padding-left: 8px; }
+    .light {
+      width: 28px;
+      height: 28px;
+      border: 0;
+      border-radius: 999px;
+      padding: 0;
+      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .light i {
+      width: 12px;
+      height: 12px;
+      border-radius: 999px;
+      display: block;
+    }
+    .light.close i { background: #ff5f57; }
+    .light.min i { background: #febc2e; }
+    .light.zoom i { background: #28c840; }
+    .light:hover i { filter: brightness(0.92); }
     .wins { display: flex; flex: none; }
     .win-btn {
       width: 46px;
@@ -203,14 +237,61 @@
     .pane { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
     .pane > .card { flex: 1 1 auto; }
     .welcome-split {
-      flex: 0 1 auto;
+      flex: 1 1 auto;
       display: grid;
       grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
       gap: 12px;
-      align-items: start;
+      align-items: stretch;
+      min-height: 0;
     }
-    main.welcome-step .pane { flex: 0 1 auto; }
-    main.welcome-step .actions { margin-top: 12px; }
+    main.welcome-step .pane { flex: 1 1 auto; }
+    main.welcome-step .actions { margin-top: 0; }
+    .flow {
+      list-style: none;
+      margin: 14px 0 0;
+      padding: 8px 0 0;
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 4px;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .flow-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 32px;
+      color: var(--text-secondary);
+      font-size: 13px;
+      position: relative;
+    }
+    .flow-item:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      left: 11px;
+      top: 24px;
+      width: 2px;
+      height: calc(100% - 12px);
+      background: var(--border-strong);
+    }
+    .flow-index {
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11px;
+      flex: none;
+      position: relative;
+      z-index: 1;
+    }
+    .flow-item.current { color: var(--text-primary); font-weight: 650; }
+    .flow-item.current .flow-index { background: var(--accent); color: #fff; }
     .brand-panel {
       background: var(--bg-subtle);
       border: 1px solid var(--border-hairline);
@@ -222,16 +303,16 @@
       gap: 10px;
       min-width: 0;
     }
-    .welcome-card { display: flex; flex-direction: column; min-height: 0; }
+    .welcome-card { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
     .brand-copy { min-width: 0; }
-    .step-in { animation: slide-fade 240ms var(--t-spring) both; }
-    .step-back { animation: slide-back 240ms var(--t-spring) both; }
+    .step-in { animation: slide-fade 220ms var(--t-spring) both; }
+    .step-back { animation: slide-back 220ms var(--t-spring) both; }
     @keyframes slide-fade {
-      from { opacity: 0; transform: translateX(18px); }
+      from { opacity: 0; transform: translateY(8px); }
       to { opacity: 1; transform: none; }
     }
     @keyframes slide-back {
-      from { opacity: 0; transform: translateX(-18px); }
+      from { opacity: 0; transform: translateY(8px); }
       to { opacity: 1; transform: none; }
     }
     h1 { font-size: 22px; line-height: 1.25; margin: 0; letter-spacing: -0.02em; }
@@ -386,7 +467,10 @@
       main { padding: 12px 14px 10px; }
       h1 { font-size: 20px; }
       .welcome-split { display: flex; flex-direction: column; }
-      .welcome-card { flex: 0 1 auto; }
+      .welcome-card { flex: 1 1 auto; }
+      .flow { flex-direction: row; justify-content: flex-start; gap: 8px; flex: 0 0 auto; }
+      .flow-item:not(:last-child)::after { display: none; }
+      .flow-item span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
       .brand-panel { flex-direction: row; align-items: center; justify-content: flex-start; padding: 12px; }
       .welcome-mark, .welcome-mark svg { width: 40px; height: 40px; }
       .brand-copy { min-width: 0; }
@@ -407,6 +491,11 @@
 <body>
   <div class="app">
     <header class="titlebar">
+      <div class="traffic" role="group" aria-label="Window controls">
+        <button id="mac-close" class="light close" type="button" aria-label="Close"><i></i></button>
+        <button id="mac-min" class="light min" type="button" aria-label="Minimize"><i></i></button>
+        <button id="mac-zoom" class="light zoom" type="button" aria-label="Zoom"><i></i></button>
+      </div>
       <div class="drag pywebview-drag-region">
         <span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32" width="16" height="16"><rect width="32" height="32" rx="8" fill="currentColor"/><path fill="#fff" d="M7 7h5v6.5h8V7h5v18h-5v-6.5h-8V25H7z"/></svg></span>
         <span class="product" id="product-name">Heretic Studio</span>
@@ -769,6 +858,9 @@
       document.getElementById("win-max").title = state.labels.max;
       document.getElementById("win-close").setAttribute("aria-label", state.labels.close);
       document.getElementById("win-close").title = state.labels.close;
+      document.getElementById("mac-min").setAttribute("aria-label", state.labels.min);
+      document.getElementById("mac-zoom").setAttribute("aria-label", state.labels.max);
+      document.getElementById("mac-close").setAttribute("aria-label", state.labels.close);
     }
     function render() {
       document.querySelector("main").classList.toggle("welcome-step", state.step === 1);
@@ -841,6 +933,14 @@
       card.appendChild(check);
       card.appendChild(el("p", { class: "note", text: t("attribution") }));
       card.appendChild(el("p", { class: "note", text: t("unsigned") }));
+      const flow = el("ol", { class: "flow" });
+      t("steps").forEach(function (name, index) {
+        const item = el("li", { class: "flow-item" + (index === 0 ? " current" : "") });
+        item.appendChild(el("span", { class: "flow-index", text: String(index + 1) }));
+        item.appendChild(el("span", { text: name }));
+        flow.appendChild(item);
+      });
+      card.appendChild(flow);
       split.appendChild(card);
       pane.appendChild(split);
       if (state.error) pane.appendChild(el("p", { class: "error", text: state.error }));
@@ -1139,6 +1239,19 @@
       button.textContent = next;
     });
     document.getElementById("win-close").addEventListener("click", function () {
+      const api = bridge();
+      if (api && api.close) api.close();
+      else window.close();
+    });
+    document.getElementById("mac-min").addEventListener("click", function () {
+      const api = bridge();
+      if (api && api.minimize) api.minimize();
+    });
+    document.getElementById("mac-zoom").addEventListener("click", function () {
+      const api = bridge();
+      if (api && api.toggle_maximize) api.toggle_maximize();
+    });
+    document.getElementById("mac-close").addEventListener("click", function () {
       const api = bridge();
       if (api && api.close) api.close();
       else window.close();

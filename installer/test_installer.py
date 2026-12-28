@@ -326,6 +326,13 @@ class InstallerSecurityTests(unittest.TestCase):
         self.assertIn("—", html)
         self.assertIn("□", html)
         self.assertIn("×", html)
+        self.assertIn('id="mac-close"', html)
+        self.assertIn('id="mac-min"', html)
+        self.assertIn('id="mac-zoom"', html)
+        self.assertIn("dataset.chrome", html)
+        self.assertNotIn("transitions.dev", lowered)
+        self.assertNotIn("open-ui.org", lowered)
+        self.assertNotIn("blood-lang.org", lowered)
         self.assertIn("function esc(", html)
         for code in LOCALE_CODES:
             self.assertIn(code, html)
