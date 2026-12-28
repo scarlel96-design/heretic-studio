@@ -1,0 +1,146 @@
+:root {
+  color-scheme: light;
+  --bar-bg: #f8fafc;
+  --bar-fg: #101828;
+  --bar-muted: #667085;
+  --bar-border: rgba(16, 24, 40, 0.09);
+  --bar-hover: rgba(16, 24, 40, 0.06);
+  --accent: #2f6bff;
+  --canvas: #f3f5f8;
+  font-family: "Segoe UI", "Pretendard", "Noto Sans KR", sans-serif;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --bar-bg: #111620;
+  --bar-fg: #f2f4f7;
+  --bar-muted: #8a97ab;
+  --bar-border: rgba(255, 255, 255, 0.09);
+  --bar-hover: rgba(255, 255, 255, 0.06);
+  --accent: #528bff;
+  --canvas: #0b0e14;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--bar-fg);
+}
+
+.shell {
+  display: grid;
+  grid-template-rows: 36px minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.feature-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--canvas);
+}
+
+.titlebar {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 36px;
+  min-width: 0;
+  background: var(--bar-bg);
+  border-bottom: 1px solid var(--bar-border);
+  user-select: none;
+}
+
+.titlebar-drag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding-left: 12px;
+}
+
+.titlebar-mark {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--accent);
+}
+
+.titlebar-product {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.titlebar-version {
+  flex: none;
+  font-size: 10px;
+  color: var(--bar-muted);
+}
+
+.titlebar-controls {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  margin-left: auto;
+  height: 100%;
+}
+
+.win-btn {
+  width: 46px;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--bar-fg);
+  font: 13px/1 "Segoe UI", sans-serif;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.win-btn:hover {
+  background: var(--bar-hover);
+}
+
+.win-btn-close:hover {
+  background: #e81123;
+  color: #ffffff;
+}
+
+.win-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+html.reduce-motion .win-btn,
+html.reduce-motion .feature-frame {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .win-btn,
+  .feature-frame {
+    transition: none;
+  }
+}

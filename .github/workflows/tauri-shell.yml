@@ -1,0 +1,48 @@
+name: Tauri shell checks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - "tauri/**"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux webview libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Install frontend packages
+        run: npm --prefix frontend ci
+
+      - name: Backend tests
+        run: |
+          python -m pip install -r backend/requirements.txt
+          python -m unittest backend/test_backend.py -v
+
+      - name: Frontend build
+        run: npm --prefix frontend run build
+
+      - name: Cargo check
+        run: cargo check --manifest-path src-tauri/Cargo.toml
