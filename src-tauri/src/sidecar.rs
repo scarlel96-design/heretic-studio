@@ -1,43 +1,25 @@
 //! Starts and stops the Python backend. No other Rust file may spawn it.
-//! The session token is passed only as an environment variable.
+//! The session token is passed only as an environment variable (never argv).
+//!
+//! - Production builds (`not(debug_assertions)`) run ONLY the bundled sidecar
+//!   binary and fail clearly if it is missing (never falling back to system
+//!   Python or traversing parent directories for a repo checkout).
+//! - Debug builds (`debug_assertions`) allow launching `backend.tauri_sidecar`
+//!   via the project's `.venv` or system Python for local development.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+#[cfg(debug_assertions)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const HOST: &str = "127.0.0.1";
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
+const SIDECAR_BASE_NAME: &str = "heretic-studio-backend";
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(12);
 const GRACE_TIMEOUT: Duration = Duration::from_secs(3);
-
-const LAUNCHER: &str = r#"
-import os
-import sys
-import threading
-import uvicorn
-from backend.app import app
-
-if sys.platform == "win32":
-    import msvcrt
-    msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
-
-port = int(os.environ["HERETIC_STUDIO_PORT"])
-config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
-server = uvicorn.Server(config)
-
-def _watch_stdin():
-    try:
-        while os.read(0, 1) != b"":
-            pass
-    except Exception:
-        pass
-    server.should_exit = True
-
-threading.Thread(target=_watch_stdin, daemon=True).start()
-server.run()
-"#;
 
 pub struct Session {
     pub base_url: String,
@@ -58,16 +40,10 @@ impl Drop for BackendProcess {
 }
 
 pub fn launch() -> Result<Session, String> {
-    let root = project_root()?;
     let port = free_port()?;
     let token = session_token()?;
-    let python = find_python(&root)?;
-    let mut command = Command::new(&python.program);
+    let mut command = build_launch_command()?;
     command
-        .args(&python.prefix)
-        .arg("-c")
-        .arg(LAUNCHER)
-        .current_dir(&root)
         .env("HERETIC_STUDIO_PORT", port.to_string())
         .env("HERETIC_STUDIO_TOKEN", &token)
         .stdin(Stdio::piped())
@@ -87,16 +63,29 @@ pub fn launch() -> Result<Session, String> {
         command.process_group(0);
     }
 
-    let child = command.spawn().map_err(|err| format!("Could not start Python: {err}"))?;
+    let mut child = command
+        .spawn()
+        .map_err(|err| format!("Could not start backend sidecar: {err}"))?;
     #[cfg(windows)]
-    let job = assign_job(&child);
+    let job = match assign_job(&child) {
+        Ok(handle) => handle,
+        Err(err) => {
+            let pid = child.id();
+            let _ = child.kill();
+            let _ = child.wait();
+            terminate_tree(pid);
+            return Err(format!(
+                "Refusing to run uncontained backend sidecar because Windows Job Object setup failed: {err}"
+            ));
+        }
+    };
     let mut process = BackendProcess {
         child: Some(child),
         #[cfg(windows)]
         job,
     };
     let base_url = format!("http://{HOST}:{port}");
-    if let Err(err) = wait_until_healthy(port) {
+    if let Err(err) = wait_until_ready(port, &token) {
         stop(&mut process);
         return Err(err);
     }
@@ -105,6 +94,77 @@ pub fn launch() -> Result<Session, String> {
         token,
         process,
     })
+}
+
+#[cfg(not(debug_assertions))]
+fn build_launch_command() -> Result<Command, String> {
+    let binary = resolve_bundled_sidecar()?;
+    Ok(Command::new(binary))
+}
+
+#[cfg(debug_assertions)]
+fn build_launch_command() -> Result<Command, String> {
+    if let Ok(binary) = resolve_bundled_sidecar() {
+        return Ok(Command::new(binary));
+    }
+    let root = dev_project_root()?;
+    let python = find_dev_python(&root)?;
+    let mut command = Command::new(&python.program);
+    command
+        .args(&python.prefix)
+        .arg("-m")
+        .arg("backend.tauri_sidecar")
+        .current_dir(&root);
+    Ok(command)
+}
+
+fn resolve_bundled_sidecar() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe()
+        .map_err(|err| format!("Could not locate current executable: {err}"))?;
+    let exe_dir = exe
+        .parent()
+        .ok_or_else(|| "Current executable has no parent directory.".to_string())?;
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    let direct = exe_dir.join(format!("{SIDECAR_BASE_NAME}{ext}"));
+    if direct.is_file() {
+        return Ok(direct);
+    }
+    let mut candidates = Vec::new();
+    if let Some(triple) = compile_target_triple() {
+        candidates.push(exe_dir.join(format!("{SIDECAR_BASE_NAME}-{triple}{ext}")));
+        candidates.push(
+            exe_dir
+                .join("binaries")
+                .join(format!("{SIDECAR_BASE_NAME}-{triple}{ext}")),
+        );
+    }
+    candidates.push(exe_dir.join("binaries").join(format!("{SIDECAR_BASE_NAME}{ext}")));
+    for candidate in candidates {
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    Err(format!(
+        "Bundled backend sidecar '{SIDECAR_BASE_NAME}{ext}' was not found next to the application executable."
+    ))
+}
+
+fn compile_target_triple() -> Option<&'static str> {
+    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        Some("x86_64-pc-windows-msvc")
+    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+        Some("aarch64-pc-windows-msvc")
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some("aarch64-apple-darwin")
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        Some("x86_64-apple-darwin")
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some("x86_64-unknown-linux-gnu")
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Some("aarch64-unknown-linux-gnu")
+    } else {
+        None
+    }
 }
 
 fn reject_token_in_argv(command: &Command, token: &str) -> Result<(), String> {
@@ -125,7 +185,8 @@ fn reject_token_in_argv(command: &Command, token: &str) -> Result<(), String> {
 
 fn session_token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).map_err(|err| format!("Could not generate a session token: {err}"))?;
+    getrandom::getrandom(&mut bytes)
+        .map_err(|err| format!("Could not generate a session token: {err}"))?;
     Ok(base64url(&bytes))
 }
 
@@ -159,7 +220,8 @@ fn base64url(data: &[u8]) -> String {
 }
 
 fn free_port() -> Result<u16, String> {
-    let listener = TcpListener::bind((HOST, 0)).map_err(|err| format!("Could not bind {HOST}: {err}"))?;
+    let listener =
+        TcpListener::bind((HOST, 0)).map_err(|err| format!("Could not bind {HOST}: {err}"))?;
     let port = listener
         .local_addr()
         .map_err(|err| format!("Could not read the free port: {err}"))?
@@ -168,30 +230,58 @@ fn free_port() -> Result<u16, String> {
     Ok(port)
 }
 
-fn wait_until_healthy(port: u16) -> Result<(), String> {
+/// Verify both `/api/health` and an authenticated endpoint (`/api/secrets`)
+/// using the session token generated for this launch so we never accept a
+/// stale or unrelated process listening on the same loopback port.
+fn wait_until_ready(port: u16, token: &str) -> Result<(), String> {
     let deadline = Instant::now() + HEALTH_TIMEOUT;
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let request = format!("GET /api/health HTTP/1.1\r\nHost: {HOST}:{port}\r\nConnection: close\r\n\r\n");
     let mut last_status = String::from("no response");
     while Instant::now() < deadline {
-        if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) {
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
-            let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
-            if stream.write_all(request.as_bytes()).is_ok() {
-                let mut body = Vec::new();
-                let _ = stream.read_to_end(&mut body);
-                let text = String::from_utf8_lossy(&body);
-                if let Some(status) = http_status(&text) {
-                    if status == 200 {
-                        return Ok(());
+        if let Some(health_status) = http_get_status(&addr, port, "/api/health", None) {
+            if health_status == 200 {
+                match http_get_status(&addr, port, "/api/secrets", Some(token)) {
+                    Some(200) => {
+                        if let Some(401) = http_get_status(&addr, port, "/api/secrets", None) {
+                            return Ok(());
+                        }
+                        last_status = String::from("auth check did not reject unauthenticated request");
                     }
-                    last_status = status.to_string();
+                    Some(status) => {
+                        last_status = format!("authenticated check HTTP {status}");
+                    }
+                    None => {
+                        last_status = String::from("authenticated check no response");
+                    }
                 }
+            } else {
+                last_status = format!("health HTTP {health_status}");
             }
         }
         thread::sleep(Duration::from_millis(150));
     }
-    Err(format!("Backend health check failed after 10 seconds ({last_status})."))
+    Err(format!(
+        "Backend readiness verification failed after {} seconds ({last_status}).",
+        HEALTH_TIMEOUT.as_secs()
+    ))
+}
+
+fn http_get_status(addr: &SocketAddr, port: u16, path: &str, bearer_token: Option<&str>) -> Option<u16> {
+    let mut stream = TcpStream::connect_timeout(addr, Duration::from_millis(250)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
+    let auth_header = match bearer_token {
+        Some(token) => format!("Authorization: Bearer {token}\r\n"),
+        None => String::new(),
+    };
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {HOST}:{port}\r\n{auth_header}Connection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut body = Vec::new();
+    let _ = stream.read_to_end(&mut body);
+    let text = String::from_utf8_lossy(&body);
+    http_status(&text)
 }
 
 fn http_status(raw: &str) -> Option<u16> {
@@ -204,12 +294,14 @@ fn http_status(raw: &str) -> Option<u16> {
     parts.next()?.parse().ok()
 }
 
+#[cfg(debug_assertions)]
 struct PythonCommand {
     program: PathBuf,
     prefix: Vec<String>,
 }
 
-fn find_python(root: &Path) -> Result<PythonCommand, String> {
+#[cfg(debug_assertions)]
+fn find_dev_python(root: &Path) -> Result<PythonCommand, String> {
     let venv = if cfg!(windows) {
         root.join(".venv").join("Scripts").join("python.exe")
     } else {
@@ -234,9 +326,10 @@ fn find_python(root: &Path) -> Result<PythonCommand, String> {
             });
         }
     }
-    Err("Python was not found.".into())
+    Err("Python was not found for dev mode.".into())
 }
 
+#[cfg(debug_assertions)]
 fn command_runs(program: &str, prefix: &[&str]) -> bool {
     let mut command = Command::new(program);
     command
@@ -253,7 +346,8 @@ fn command_runs(program: &str, prefix: &[&str]) -> bool {
     command.status().map(|status| status.success()).unwrap_or(false)
 }
 
-fn project_root() -> Result<PathBuf, String> {
+#[cfg(debug_assertions)]
+fn dev_project_root() -> Result<PathBuf, String> {
     let mut starts = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
         starts.push(cwd);
@@ -266,7 +360,7 @@ fn project_root() -> Result<PathBuf, String> {
     for start in starts {
         let mut dir = start;
         for _ in 0..8 {
-            if dir.join("backend").join("app.py").is_file() {
+            if dir.join("backend").join("tauri_sidecar.py").is_file() {
                 return Ok(dir);
             }
             if !dir.pop() {
@@ -274,7 +368,7 @@ fn project_root() -> Result<PathBuf, String> {
             }
         }
     }
-    Err("Could not find the Heretic Studio project root.".into())
+    Err("Could not find the Heretic Studio project root for dev mode.".into())
 }
 
 fn stop(process: &mut BackendProcess) {
@@ -344,35 +438,60 @@ fn close_job(process: &mut BackendProcess) {
 fn close_job(_process: &mut BackendProcess) {}
 
 #[cfg(windows)]
-fn assign_job(child: &Child) -> isize {
+fn assign_job(child: &Child) -> Result<isize, String> {
     use std::os::windows::io::AsRawHandle;
     unsafe {
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
         if job == 0 {
-            return 0;
+            return Err(format!(
+                "CreateJobObjectW failed (error {})",
+                GetLastError()
+            ));
         }
-        let mut limits = BasicLimitInformation {
-            per_process_user_time: 0,
-            per_job_user_time: 0,
-            limit_flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            minimum_working_set: 0,
-            maximum_working_set: 0,
-            active_process_limit: 0,
-            affinity: 0,
-            priority_class: 0,
-            scheduling_class: 0,
+        let mut info = JobObjectExtendedLimitInformation {
+            basic_limit_information: JobObjectBasicLimitInformation {
+                per_process_user_time: 0,
+                per_job_user_time: 0,
+                limit_flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                minimum_working_set: 0,
+                maximum_working_set: 0,
+                active_process_limit: 0,
+                affinity: 0,
+                priority_class: 0,
+                scheduling_class: 0,
+            },
+            io_info: IoCounters {
+                read_operation_count: 0,
+                write_operation_count: 0,
+                other_operation_count: 0,
+                read_transfer_count: 0,
+                write_transfer_count: 0,
+                other_transfer_count: 0,
+            },
+            process_memory_limit: 0,
+            job_memory_limit: 0,
+            peak_process_memory_used: 0,
+            peak_job_memory_used: 0,
         };
-        let _ = SetInformationJobObject(
+        if SetInformationJobObject(
             job,
-            JOB_OBJECT_BASIC_LIMIT_INFORMATION,
-            &mut limits as *mut _ as *const _,
-            std::mem::size_of::<BasicLimitInformation>() as u32,
-        );
-        if AssignProcessToJobObject(job, child.as_raw_handle() as isize) == 0 {
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            &mut info as *mut _ as *const _,
+            std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+        ) == 0
+        {
+            let err = GetLastError();
             CloseHandle(job);
-            return 0;
+            return Err(format!(
+                "SetInformationJobObject(JobObjectExtendedLimitInformation) failed (error {err})"
+            ));
         }
-        job
+        if AssignProcessToJobObject(job, child.as_raw_handle() as isize) == 0 {
+            let err = GetLastError();
+            CloseHandle(job);
+            return Err(format!("AssignProcessToJobObject failed (error {err})"));
+        }
+        Ok(job)
     }
 }
 
@@ -445,7 +564,7 @@ fn terminate_pid(pid: u32) {
 #[cfg(windows)]
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
 #[cfg(windows)]
-const JOB_OBJECT_BASIC_LIMIT_INFORMATION: i32 = 2;
+const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
 #[cfg(windows)]
 const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
 #[cfg(windows)]
@@ -453,7 +572,7 @@ const PROCESS_TERMINATE: u32 = 0x0001;
 
 #[cfg(windows)]
 #[repr(C)]
-struct BasicLimitInformation {
+struct JobObjectBasicLimitInformation {
     per_process_user_time: i64,
     per_job_user_time: i64,
     limit_flags: u32,
@@ -463,6 +582,28 @@ struct BasicLimitInformation {
     affinity: usize,
     priority_class: u32,
     scheduling_class: u32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct IoCounters {
+    read_operation_count: u64,
+    write_operation_count: u64,
+    other_operation_count: u64,
+    read_transfer_count: u64,
+    write_transfer_count: u64,
+    other_transfer_count: u64,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct JobObjectExtendedLimitInformation {
+    basic_limit_information: JobObjectBasicLimitInformation,
+    io_info: IoCounters,
+    process_memory_limit: usize,
+    job_memory_limit: usize,
+    peak_process_memory_used: usize,
+    peak_job_memory_used: usize,
 }
 
 #[cfg(windows)]
@@ -488,6 +629,7 @@ extern "system" {
     fn AssignProcessToJobObject(job: isize, process: isize) -> i32;
     fn TerminateJobObject(job: isize, exit_code: u32) -> i32;
     fn CloseHandle(handle: isize) -> i32;
+    fn GetLastError() -> u32;
     fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
     fn Process32FirstW(snap: isize, entry: *mut ProcessEntry32W) -> i32;
     fn Process32NextW(snap: isize, entry: *mut ProcessEntry32W) -> i32;
@@ -497,12 +639,28 @@ extern "system" {
 
 #[cfg(test)]
 mod tests {
-    use super::base64url;
+    use super::{base64url, reject_token_in_argv};
+    use std::process::Command;
 
     #[test]
     fn token_encoding_uses_32_bytes() {
         let encoded = base64url(&[0u8; 32]);
         assert_eq!(encoded.len(), 43);
-        assert!(encoded.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'));
+        assert!(encoded
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'));
+    }
+
+    #[test]
+    fn rejects_token_in_argv() {
+        let token = "secret-session-token-123456";
+        let mut bad = Command::new("echo");
+        bad.arg(token);
+        assert!(reject_token_in_argv(&bad, token).is_err());
+
+        let mut good = Command::new("echo");
+        good.arg("--safe");
+        good.env("HERETIC_STUDIO_TOKEN", token);
+        assert!(reject_token_in_argv(&good, token).is_ok());
     }
 }

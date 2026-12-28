@@ -216,8 +216,6 @@ class TestBackendAPI(unittest.TestCase):
             self.assertTrue(checker.check(force=False).cached)
 
 
-
-
 class TestHFModelBrowser(unittest.TestCase):
     """Verify HF model browser parsing, VRAM fit heuristics, caching, offline fallback, and auth."""
 
@@ -294,6 +292,58 @@ class TestHFModelBrowser(unittest.TestCase):
         body = ok_resp.json()
         self.assertEqual(body["source"], "curated")
         self.assertGreaterEqual(len(body["models"]), 6)
+
+
+class TestCORSPreflightAndSidecar(unittest.TestCase):
+    """Verify Tauri/localhost CORS preflight allowlist and sidecar env validation."""
+
+    def setUp(self) -> None:
+        self.client = TestClient(app)
+
+    def test_cors_preflight_allows_tauri_and_localhost_origins(self) -> None:
+        allowed_origins = [
+            "http://tauri.localhost",
+            "tauri://localhost",
+            "http://127.0.0.1:1420",
+            "http://localhost:1420",
+        ]
+        for origin in allowed_origins:
+            with self.subTest(origin=origin):
+                resp = self.client.options(
+                    "/api/health",
+                    headers={
+                        "Origin": origin,
+                        "Access-Control-Request-Method": "GET",
+                        "Access-Control-Request-Headers": "Authorization, Content-Type",
+                    },
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.headers.get("access-control-allow-origin"), origin)
+                self.assertNotEqual(resp.headers.get("access-control-allow-credentials"), "true")
+
+    def test_cors_preflight_rejects_untrusted_origin(self) -> None:
+        resp = self.client.options(
+            "/api/health",
+            headers={
+                "Origin": "https://evil.example.com",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "Authorization, Content-Type",
+            },
+        )
+        self.assertIsNone(resp.headers.get("access-control-allow-origin"))
+        self.assertIn(resp.status_code, (400, 403))
+
+    def test_sidecar_env_validation(self) -> None:
+        from backend.tauri_sidecar import parse_port, validate_token
+
+        self.assertEqual(parse_port("8765"), 8765)
+        for bad_port in (None, "", "abc", "0", "70000"):
+            with self.assertRaises(ValueError):
+                parse_port(bad_port)
+        self.assertEqual(validate_token("a" * 32), "a" * 32)
+        for bad_token in (None, "", "short", "has space " * 3):
+            with self.assertRaises(ValueError):
+                validate_token(bad_token)
 
 
 if __name__ == "__main__":

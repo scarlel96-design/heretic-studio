@@ -3,7 +3,7 @@ export function SetupView() {
     <iframe
       className="feature-frame"
       title="Heretic Studio Setup"
-      src="/features/setup/setup_ui.html?embed=1"
+      src="/src/features/setup/setup_ui.html?embed=1"
       referrerPolicy="no-referrer"
     />
   );

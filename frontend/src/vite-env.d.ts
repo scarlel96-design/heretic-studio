@@ -3,6 +3,7 @@
 interface HereticSession {
   baseUrl: string;
   token: string;
+  error?: string;
 }
 
 interface Window {
