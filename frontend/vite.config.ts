@@ -29,22 +29,12 @@ function sendFile(res: Connect.ServerResponse, filePath: string, contentType: st
 
 function shellAssets(): Plugin {
   const localesDir = path.join(repoRoot, "locales");
-  const studioHtml = path.join(frontendRoot, "src", "features", "studio", "heretic_studio.html");
-  const setupHtml = path.join(frontendRoot, "src", "features", "setup", "setup_ui.html");
 
   const attach: Connect.NextHandleFunction = (req, res, next) => {
     const pathname = decodeURIComponent((req.url || "/").split("?")[0]);
     if (pathname === "/favicon.ico") {
       res.statusCode = 204;
       res.end();
-      return;
-    }
-    if (pathname === "/features/studio/heretic_studio.html") {
-      sendFile(res, studioHtml, "text/html; charset=utf-8");
-      return;
-    }
-    if (pathname === "/features/setup/setup_ui.html") {
-      sendFile(res, setupHtml, "text/html; charset=utf-8");
       return;
     }
     if (pathname.startsWith("/locales/")) {
@@ -67,11 +57,7 @@ function shellAssets(): Plugin {
     },
     closeBundle() {
       const dist = path.join(frontendRoot, "dist");
-      mkdirSync(path.join(dist, "features", "studio"), { recursive: true });
-      mkdirSync(path.join(dist, "features", "setup"), { recursive: true });
       mkdirSync(path.join(dist, "locales"), { recursive: true });
-      cpSync(studioHtml, path.join(dist, "features", "studio", "heretic_studio.html"));
-      cpSync(setupHtml, path.join(dist, "features", "setup", "setup_ui.html"));
       for (const name of localeNames) {
         cpSync(path.join(localesDir, name), path.join(dist, "locales", name));
       }
@@ -81,6 +67,15 @@ function shellAssets(): Plugin {
 
 export default defineConfig({
   plugins: [react(), shellAssets()],
+  build: {
+    rollupOptions: {
+      input: {
+        main: path.join(frontendRoot, "index.html"),
+        studio: path.join(frontendRoot, "src", "features", "studio", "heretic_studio.html"),
+        setup: path.join(frontendRoot, "src", "features", "setup", "setup_ui.html"),
+      },
+    },
+  },
   server: {
     host: "127.0.0.1",
     port: 1420,

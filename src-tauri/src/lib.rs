@@ -7,16 +7,17 @@ use std::sync::Mutex;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let launched = sidecar::launch();
-    let (base_url, token, process) = match launched {
-        Ok(session) => (session.base_url, session.token, Some(session.process)),
+    let (base_url, token, process, error) = match launched {
+        Ok(session) => (session.base_url, session.token, Some(session.process), String::new()),
         Err(message) => {
-            eprintln!("Heretic Studio backend: {message}");
-            (String::new(), String::new(), None)
+            eprintln!("Heretic Studio backend error: {message}");
+            (String::new(), String::new(), None, message)
         }
     };
     let session_json = serde_json::json!({
         "baseUrl": base_url,
         "token": token,
+        "error": error,
     })
     .to_string();
     let process = Mutex::new(process);
