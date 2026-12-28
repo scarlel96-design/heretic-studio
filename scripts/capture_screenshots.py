@@ -49,6 +49,20 @@ def _start_server(port: int) -> uvicorn.Server:
     raise RuntimeError("Local FastAPI server failed to start in time.")
 
 
+def _set_viewport(driver: webdriver.Chrome, width: int, height: int) -> None:
+    """Pin the layout viewport. set_window_size alone is not 390px on scaled Windows."""
+    driver.set_window_size(width, height)
+    driver.execute_cdp_cmd(
+        "Emulation.setDeviceMetricsOverride",
+        {
+            "width": width,
+            "height": height,
+            "deviceScaleFactor": 1,
+            "mobile": width < 600,
+        },
+    )
+
+
 def _set_prefs(driver: webdriver.Chrome, theme: str, lang: str) -> None:
     driver.execute_script(
         f"""
@@ -102,7 +116,7 @@ def main() -> int:
     report: dict = {"url": url, "views": [], "console_errors": [], "console_warnings": []}
 
     try:
-        driver.set_window_size(1440, 900)
+        _set_viewport(driver, 1440, 900)
         driver.get(url)
         time.sleep(0.7)
         if not driver.execute_script("return Boolean(document.getElementById('win-close-btn'));"):
@@ -139,7 +153,7 @@ def main() -> int:
         report["views"].append(_check_view(driver, "05_desktop_dark_ko.png"))
 
         # 5. Mobile Light en
-        driver.set_window_size(390, 844)
+        _set_viewport(driver, 390, 844)
         _set_prefs(driver, "light", "en")
         driver.execute_script("window.scrollTo(0, 0); document.querySelector('.app-scroll')?.scrollTo(0, 0);")
         time.sleep(0.3)

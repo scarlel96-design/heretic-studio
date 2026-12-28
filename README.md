@@ -20,19 +20,19 @@ VRAM-aware Hugging Face model browser · Dark/Light/System themes · **8 locales
 Captured from the local `127.0.0.1` server (`scripts/capture_screenshots.py`).
 
 <p align="center">
-  <img src="docs/screenshots/01_desktop_light_ko.png" alt="Desktop, light theme, Korean" width="780">
+  <img src="docs/screenshots/01_desktop_light_en.png" alt="Desktop, light theme, English" width="780">
 </p>
 <p align="center">
-  <img src="docs/screenshots/02_desktop_dark_ko.png" alt="Desktop, dark theme, Korean" width="780">
+  <img src="docs/screenshots/02_desktop_dark_en.png" alt="Desktop, dark theme, English" width="780">
 </p>
 <p align="center">
-  <img src="docs/screenshots/03_desktop_models_picker.png" alt="Hugging Face model picker" width="780">
+  <img src="docs/screenshots/03_desktop_models_picker_en.png" alt="Hugging Face model picker, English" width="780">
 </p>
 <p align="center">
-  <img src="docs/screenshots/05_desktop_dark_en.png" alt="Desktop, dark theme, English" width="780">
+  <img src="docs/screenshots/04_mobile_light_en.png" alt="Mobile, light theme, English" width="320">
 </p>
 <p align="center">
-  <img src="docs/screenshots/04_mobile_light_ko.png" alt="Mobile, light theme, Korean" width="320">
+  <img src="docs/screenshots/05_desktop_dark_ko.png" alt="Desktop, dark theme, Korean" width="780">
 </p>
 
 ## Why Heretic Studio?
@@ -148,6 +148,22 @@ python3 -m unittest backend/test_backend.py -v
 ## 🇰🇷 한국어 안내
 
 **Heretic Studio**는 [p-e-w/heretic](https://github.com/p-e-w/heretic) v2.x CLI의 설정·모델 선택·실행 과정을 직관적이고 안전하게 다루기 위한 **로컬 전용 데스크톱 GUI**입니다.
+
+<p align="center">
+  <img src="docs/screenshots/01_desktop_light_en.png" alt="데스크톱, 라이트 테마, 영어" width="780">
+</p>
+<p align="center">
+  <img src="docs/screenshots/02_desktop_dark_en.png" alt="데스크톱, 다크 테마, 영어" width="780">
+</p>
+<p align="center">
+  <img src="docs/screenshots/03_desktop_models_picker_en.png" alt="Hugging Face 모델 피커, 영어" width="780">
+</p>
+<p align="center">
+  <img src="docs/screenshots/04_mobile_light_en.png" alt="모바일, 라이트 테마, 영어" width="320">
+</p>
+<p align="center">
+  <img src="docs/screenshots/05_desktop_dark_ko.png" alt="데스크톱, 다크 테마, 한국어" width="780">
+</p>
 
 ### 핵심 가치
 - **VRAM 기반 Hugging Face 모델 브라우저**: `6–8 GB`, `12 GB`, `24 GB` 구간별 추천 시작 모델 9종과 실시간 HTTPS 검색(FP16 / 4비트 추정 메모리 배지)으로 `owner/repo` ID를 외울 필요가 없습니다.
