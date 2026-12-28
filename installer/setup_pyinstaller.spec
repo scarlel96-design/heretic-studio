@@ -7,7 +7,11 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all
 
 block_cipher = None
-root = Path(SPECPATH).resolve().parent.parent
+# SPECPATH is the directory that contains this spec (installer/), not the spec file.
+root = Path(SPECPATH).resolve().parent
+script = root / "installer" / "setup_app.py"
+if not script.is_file():
+    raise SystemExit(f"setup script not found: {script} (SPECPATH={SPECPATH})")
 
 datas = []
 binaries = []
@@ -44,7 +48,7 @@ except Exception as exc:  # pragma: no cover - visible in the CI build log
     raise SystemExit(f"pywebview is required to freeze the setup executable: {exc}") from exc
 
 a = Analysis(
-    [str(root / "installer" / "setup_app.py")],
+    [str(script)],
     pathex=[str(root)],
     binaries=binaries,
     datas=datas,
