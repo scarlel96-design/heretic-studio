@@ -9,7 +9,9 @@ Inherits AGPL-3.0-or-later from upstream p-e-w/heretic.
 
 from __future__ import annotations
 
+import os
 import socket
+import sys
 import threading
 import time
 import webbrowser
@@ -79,6 +81,60 @@ class WindowAPI:
         return False
 
 
+def _run_gui_smoke(window, url: str) -> None:
+    """Open the installed window with Qt, then close it after the backend answers.
+
+    Production launches do not set ``HERETIC_STUDIO_GUI_SMOKE``.
+    """
+    import urllib.request
+
+    import webview
+
+    backend_ok = False
+    detail = "backend did not respond"
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url + "api/health", timeout=2) as response:
+                status = getattr(response, "status", 200)
+                body = response.read()
+            if status == 200 and b"app_version" in body:
+                backend_ok = True
+                print("[Heretic Studio] smoke backend ok", flush=True)
+                break
+        except Exception as exc:
+            detail = str(exc)
+        time.sleep(0.2)
+    if not backend_ok:
+        print(f"[Heretic Studio] smoke failed: {detail}", file=sys.stderr)
+        raise SystemExit(2)
+
+    loaded = {"ok": False}
+
+    def _loaded() -> None:
+        loaded["ok"] = True
+        print("[Heretic Studio] smoke page loaded", flush=True)
+        try:
+            window.destroy()
+        except Exception:
+            pass
+
+    def _watch() -> None:
+        time.sleep(30)
+        if not loaded["ok"]:
+            try:
+                window.destroy()
+            except Exception:
+                pass
+
+    window.events.loaded += _loaded
+    threading.Thread(target=_watch, daemon=True).start()
+    webview.start(gui="qt")
+    if not loaded["ok"]:
+        print("[Heretic Studio] smoke failed: window did not load", file=sys.stderr)
+        raise SystemExit(2)
+
+
 def main() -> None:
     port = _find_free_port(8765)
     url = f"http://{HOST}:{port}/"
@@ -114,6 +170,11 @@ def main() -> None:
         resizable=True,
     )
     api.attach(window)
+    if os.environ.get("HERETIC_STUDIO_GUI_SMOKE") == "1":
+        _run_gui_smoke(window, url)
+        return
+    # Omit gui so pywebview auto-selects. GTK is tried first and wins when it
+    # imports. The installer venv ships PySide6 without GTK, so Qt is used.
     webview.start(debug=False)
 
 

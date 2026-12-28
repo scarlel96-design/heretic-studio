@@ -12,8 +12,8 @@ Thank you for helping improve Heretic Studio!
    ```
 3. Run the verification suite before opening a PR:
    ```bash
-   python3 -m py_compile desktop.py backend/*.py
-   python3 -m unittest backend/test_backend.py -v
+   python3 -m py_compile desktop.py backend/*.py installer/setup_app.py installer/test_installer.py
+   python3 -m unittest backend/test_backend.py installer/test_installer.py -v
    ```
 
 ## Guidelines
