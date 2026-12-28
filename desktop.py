@@ -173,10 +173,9 @@ def main() -> None:
     if os.environ.get("HERETIC_STUDIO_GUI_SMOKE") == "1":
         _run_gui_smoke(window, url)
         return
-    if sys.platform == "linux":
-        webview.start(debug=False, gui="qt")
-    else:
-        webview.start(debug=False)
+    # Omit gui so pywebview auto-selects. GTK is tried first and wins when it
+    # imports. The installer venv ships PySide6 without GTK, so Qt is used.
+    webview.start(debug=False)
 
 
 if __name__ == "__main__":

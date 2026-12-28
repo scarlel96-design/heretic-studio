@@ -387,7 +387,10 @@ class InstallerSecurityTests(unittest.TestCase):
                 return 0
 
             result = perform_install(_request(src, dest, home, desktop=True, runner=_runner))
-            self.assertTrue(any(len(argv) >= 3 and argv[1:3] == ["-m", "venv"] for argv in calls))
+            venv_calls = [argv for argv in calls if len(argv) >= 3 and argv[1:3] == ["-m", "venv"]]
+            self.assertTrue(venv_calls)
+            for argv in venv_calls:
+                self.assertNotIn("--system-site-packages", argv)
             self.assertTrue(any("-r" in argv and any(part.endswith("requirements.txt") for part in argv) for argv in calls))
             desktop = home / "Desktop" / "heretic-studio.desktop"
             text = desktop.read_text(encoding="utf-8")
@@ -1425,9 +1428,45 @@ class InstallerSecurityTests(unittest.TestCase):
         self.assertIn("create_window", smoke)
         self.assertIn('webview.start(gui="qt")', smoke)
         self.assertNotIn("webview.start", runtime_probe("linux"))
-        desktop = (ROOT / "desktop.py").read_text(encoding="utf-8")
+        desktop = (ROOT / "desktop.py").read_text(encoding="utf-8").replace("\r\n", "\n")
         self.assertIn("HERETIC_STUDIO_GUI_SMOKE", desktop)
-        self.assertIn('gui="qt"', desktop)
+        main_source = desktop.split("def main(", 1)[1]
+        self.assertIn("webview.start(debug=False)\n", main_source)
+        self.assertNotIn("gui=", main_source)
+        self.assertNotIn("sys.platform", main_source)
+        smoke_source = desktop.split("def _run_gui_smoke", 1)[1].split("def main(", 1)[0]
+        self.assertEqual(smoke_source.count('webview.start(gui="qt")'), 1)
+
+    def test_desktop_launch_leaves_gui_selection_to_pywebview(self) -> None:
+        import types
+
+        import desktop
+
+        starts: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+        def create_window(**_kwargs: object) -> object:
+            return types.SimpleNamespace()
+
+        def start(*args: object, **kwargs: object) -> None:
+            starts.append((args, dict(kwargs)))
+
+        fake = types.ModuleType("webview")
+        fake.create_window = create_window  # type: ignore[attr-defined]
+        fake.start = start  # type: ignore[attr-defined]
+
+        def launch(platform_name: str) -> None:
+            starts.clear()
+            with patch.dict(sys.modules, {"webview": fake}), patch.object(
+                desktop.sys, "platform", platform_name
+            ), patch.object(desktop.threading.Thread, "start", lambda _self: None), patch.object(
+                desktop.time, "sleep", lambda _seconds: None
+            ), patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("HERETIC_STUDIO_GUI_SMOKE", None)
+                desktop.main()
+            self.assertEqual(starts, [((), {"debug": False})], platform_name)
+
+        for platform_name in ("linux", "win32", "darwin"):
+            launch(platform_name)
 
     def test_macos_destination_must_be_an_app_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
