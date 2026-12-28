@@ -323,6 +323,10 @@ class InstallerSecurityTests(unittest.TestCase):
         self.assertNotIn("unpkg.com", lowered)
         self.assertIn("prefers-reduced-motion", html)
         self.assertIn("AGPL-3.0-or-later", html)
+        self.assertIn("설치 폴더가 이미 있습니다.", html)
+        self.assertIn("다른 경로 고르기", html)
+        self.assertIn("기존 설치를 제거하고 계속", html)
+        self.assertIn("function localizeMessage(", html)
         self.assertIn("—", html)
         self.assertIn("□", html)
         self.assertIn("×", html)
@@ -358,8 +362,9 @@ class InstallerSecurityTests(unittest.TestCase):
             self.assertIn("desktop.py", text)
             self.assertIn("PATH", text)
             self.assertNotIn('Exec=python3 "', text)
-            self.assertTrue(any("pywebview>=5.3,<7" in part for argv in calls for part in argv))
-            self.assertTrue(any("-c" in argv and any("webview" in part for part in argv) for argv in calls))
+            self.assertTrue(any("pywebview[pyside6]>=5.3,<7" in part for argv in calls for part in argv))
+            self.assertTrue(any("-c" in argv and any("PySide6" in part for part in argv) for argv in calls))
+            self.assertFalse(any("pywebview[qt]" in part for argv in calls for part in argv))
             self.assertTrue(result.manifest and result.manifest.is_file())
 
             src_missing, dest_missing, home_missing = _tree(root / "missing")
@@ -389,7 +394,7 @@ class InstallerSecurityTests(unittest.TestCase):
             src_gui, dest_gui, home_gui = _tree(root / "gui-missing")
 
             def _fail_gui(argv: list[str]) -> int:
-                if "pywebview>=5.3,<7" in argv:
+                if "pywebview[pyside6]>=5.3,<7" in argv:
                     return 1
                 return 0
 
@@ -566,7 +571,8 @@ class InstallerSecurityTests(unittest.TestCase):
                 platform_name="linux",
             )
             self.assertIsNotNone(runtime)
-            self.assertTrue(any("pywebview>=5.3,<7" in part for argv in calls for part in argv))
+            self.assertTrue(any("pywebview[pyside6]>=5.3,<7" in part for argv in calls for part in argv))
+            self.assertTrue(any("-c" in argv and any("PySide6" in part for part in argv) for argv in calls))
             self.assertIsNone(
                 ensure_gui_runtime(
                     python_exe=sys.executable,
@@ -588,7 +594,13 @@ class InstallerSecurityTests(unittest.TestCase):
             text = (ROOT / "installer" / name).read_text(encoding="utf-8")
             self.assertIn("--target", text)
             self.assertIn("vendor", text)
-            self.assertIn("pywebview>=5.3,<7", text)
+            self.assertNotIn("pywebview[qt]", _uncommented(text))
+        mac_build = (ROOT / "installer" / "build_macos_dmg.sh").read_text(encoding="utf-8")
+        linux_build = (ROOT / "installer" / "build_linux_installer.sh").read_text(encoding="utf-8")
+        self.assertIn("pywebview>=5.3,<7", mac_build)
+        self.assertIn("pywebview[pyside6]>=5.3,<7", linux_build)
+        self.assertIn("SHA256SUMS.txt", linux_build)
+        self.assertIn("SHA256SUMS.txt", mac_build)
 
     def test_close_waits_until_rollback_finishes(self) -> None:
         api = SetupAPI()
@@ -638,7 +650,9 @@ class InstallerSecurityTests(unittest.TestCase):
         self.assertIn("Icon=$DEST/installer/brand/heretic-studio.png", install)
         self.assertIn('"$DEST/.venv/bin/python"', install)
         self.assertIn("-r \"$DEST/backend/requirements.txt\"", install)
-        self.assertIn("pywebview>=5.3,<7", install)
+        self.assertIn("pywebview[pyside6]>=5.3,<7", install)
+        self.assertIn("PySide6", install)
+        self.assertNotIn("pywebview[qt]", _uncommented(install))
         self.assertNotIn('Exec=python3 "$DEST/desktop.py"', install)
         png = brand / "heretic-studio.png"
         entry = _desktop_entry("Heretic Studio", '"/app/.venv/bin/python" "/app/desktop.py"', Path("/app"), png)
@@ -684,13 +698,248 @@ class InstallerSecurityTests(unittest.TestCase):
             runtime = result.payload_dir / ".venv" / "Scripts" / "python.exe"
             _write_windows_launcher(result.payload_dir, runtime, result.payload_dir / "desktop.py")
             launcher = (result.payload_dir / "launch-studio.cmd").read_text(encoding="utf-8")
+            normalized = launcher.replace("\\", "/")
             self.assertIn("PATH=", launcher)
-            self.assertIn(".venv\\Scripts", launcher)
-            self.assertIn("desktop.py", launcher)
+            self.assertIn(".venv/Scripts", normalized)
+            self.assertIn("desktop.py", normalized)
             inside = result.payload_dir / ".venv" / "Scripts" / "python.exe"
             with self.assertRaises(InstallError):
                 uninstall(result.dest, executable=str(inside))
             self.assertTrue(result.dest.is_dir())
+
+    def test_existing_install_folder_stops_before_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dest, home = _tree(Path(tmp))
+            dest.mkdir(parents=True)
+            (dest / "keep.txt").write_text("keep", encoding="utf-8")
+            events: list[tuple[str, int, str]] = []
+            with self.assertRaises(InstallError) as caught:
+                perform_install(
+                    _request(
+                        src,
+                        dest,
+                        home,
+                        on_progress=lambda phase, pct, line: events.append((phase, pct, line)),
+                    )
+                )
+            self.assertIn("already exists", str(caught.exception))
+            self.assertEqual(events, [])
+            self.assertEqual((dest / "keep.txt").read_text(encoding="utf-8"), "keep")
+            self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
+
+            api = SetupAPI()
+            result = api.begin_install({"dest": str(dest), "accept_license": True})
+            self.assertFalse(result["ok"])
+            self.assertEqual(result.get("error_code"), "dest_exists")
+            status = api.poll()
+            self.assertEqual(status["progress"], 0)
+            self.assertEqual(status["phase"], "exists")
+            self.assertNotIn("Verifying copied files.", status["log"])
+            self.assertNotIn("Copying files.", status["log"])
+            refused = api.uninstall_existing({"dest": str(dest)})
+            self.assertFalse(refused["ok"])
+            self.assertEqual((dest / "keep.txt").read_text(encoding="utf-8"), "keep")
+
+    def test_uninstall_existing_does_not_follow_a_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            precious = root / "precious"
+            precious.mkdir()
+            (precious / "keep.txt").write_text("keep", encoding="utf-8")
+            link = root / "link-dest"
+            try:
+                link.symlink_to(precious, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlinks are not available")
+            api = SetupAPI()
+            result = api.uninstall_existing({"dest": str(link)})
+            self.assertFalse(result["ok"])
+            self.assertEqual((precious / "keep.txt").read_text(encoding="utf-8"), "keep")
+            self.assertTrue(link.is_symlink())
+
+    def test_linux_pyside6_probe_failure_rolls_back(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dest, home = _tree(Path(tmp))
+            calls: list[list[str]] = []
+
+            def _runner(argv: list[str]) -> int:
+                calls.append(list(argv))
+                if "-c" in argv and any("PySide6" in part for part in argv):
+                    return 1
+                return 0
+
+            with self.assertRaises(InstallError) as caught:
+                perform_install(_request(src, dest, home, runner=_runner))
+            self.assertIn("Linux GUI backend", str(caught.exception))
+            self.assertTrue(any("pywebview[pyside6]>=5.3,<7" in part for argv in calls for part in argv))
+            self.assertFalse(any("pywebview[qt]" in part for argv in calls for part in argv))
+            self.assertFalse(dest.exists())
+            self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
+
+    def test_gui_install_requires_sha256sums(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest = _gui_bundle(root)
+            api = SetupAPI()
+            api._runner = _offline_runner
+            with patch("installer.setup_app.bundle_root", return_value=src):
+                api._run_install({}, dest)
+            status = api.poll()
+            self.assertIn("SHA256SUMS", str(status["error"]))
+            self.assertFalse(status["done"])
+            self.assertEqual(status["progress"], 0)
+            self.assertFalse(dest.exists())
+
+            (src / "SHA256SUMS.txt").write_bytes(b"\r\n")
+            api = SetupAPI()
+            api._runner = _offline_runner
+            with patch("installer.setup_app.bundle_root", return_value=src):
+                api._run_install({}, dest)
+            status = api.poll()
+            self.assertIn("empty", str(status["error"]).lower())
+            self.assertFalse(dest.exists())
+            self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
+
+    def test_gui_install_rejects_tampered_sums_and_accepts_lf_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest = _gui_bundle(root)
+            bad = _sums_for(src).replace(_sums_for(src).split()[0], "ab" * 32, 1)
+            (src / "SHA256SUMS.txt").write_bytes(bad.encode("ascii"))
+            api = SetupAPI()
+            api._runner = _offline_runner
+            with patch("installer.setup_app.bundle_root", return_value=src):
+                api._run_install({}, dest)
+            status = api.poll()
+            self.assertIn("SHA-256", str(status["error"]))
+            self.assertFalse(dest.exists())
+            self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
+
+            text = _sums_for(src)
+            self.assertNotIn("\r", text)
+            (src / "SHA256SUMS.txt").write_bytes(text.replace("\n", "\r\n").encode("ascii"))
+            api = SetupAPI()
+            api._runner = _offline_runner
+            with patch("installer.setup_app.bundle_root", return_value=src):
+                api._run_install({}, dest)
+            status = api.poll()
+            self.assertTrue(status["done"], status["error"])
+            self.assertEqual((dest / "desktop.py").read_bytes(), (src / "desktop.py").read_bytes())
+            self.assertFalse((dest.parent / f"{dest.name}.partial").exists())
+
+    def test_existing_desktop_restored_when_heretic_llm_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            apps = home / ".local" / "share" / "applications"
+            apps.mkdir(parents=True)
+            desktop = apps / "heretic-studio.desktop"
+            original = b"[Desktop Entry]\nName=Original\nExec=original\n"
+            desktop.write_bytes(original)
+
+            def _runner(argv: list[str]) -> int:
+                if "heretic-llm" in argv:
+                    return 1
+                return 0
+
+            with self.assertRaises(InstallError):
+                perform_install(
+                    _request(
+                        src,
+                        dest,
+                        home,
+                        app_launcher=True,
+                        install_heretic_llm=True,
+                        runner=_runner,
+                    )
+                )
+            self.assertEqual(desktop.read_bytes(), original)
+            self.assertFalse(dest.exists())
+            self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
+
+    def test_shortcut_directory_is_not_replaced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            apps = home / ".local" / "share" / "applications"
+            folder = apps / "heretic-studio.desktop"
+            folder.mkdir(parents=True)
+            (folder / "keep.txt").write_text("keep", encoding="utf-8")
+            with self.assertRaises(InstallError) as caught:
+                perform_install(_request(src, dest, home, app_launcher=True))
+            self.assertIn("directory", str(caught.exception).lower())
+            self.assertEqual((folder / "keep.txt").read_text(encoding="utf-8"), "keep")
+            self.assertFalse(dest.exists())
+
+    def test_shortcut_restore_continues_after_oserror(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            desktop_dir = home / "Desktop"
+            apps = home / ".local" / "share" / "applications"
+            desktop_dir.mkdir(parents=True)
+            apps.mkdir(parents=True)
+            first = desktop_dir / "heretic-studio.desktop"
+            second = apps / "heretic-studio.desktop"
+            first.write_bytes(b"FIRST\n")
+            second.write_bytes(b"SECOND\n")
+            from installer import setup_app as setup_module
+
+            calls = {"n": 0}
+            real = setup_module._restore_shortcut
+
+            def _flaky(item: object) -> None:
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise OSError("restore failed")
+                real(item)  # type: ignore[arg-type]
+
+            def _runner(argv: list[str]) -> int:
+                if "heretic-llm" in argv:
+                    return 1
+                return 0
+
+            with patch.object(setup_module, "_restore_shortcut", _flaky):
+                with self.assertRaises(InstallError):
+                    perform_install(
+                        _request(
+                            src,
+                            dest,
+                            home,
+                            desktop=True,
+                            app_launcher=True,
+                            install_heretic_llm=True,
+                            runner=_runner,
+                        )
+                    )
+            self.assertGreaterEqual(calls["n"], 2)
+            self.assertEqual(second.read_bytes(), b"SECOND\n")
+            self.assertFalse(dest.exists())
+            self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
+
+
+def _uncommented(script: str) -> str:
+    return "\n".join(line for line in script.splitlines() if not line.strip().startswith("#"))
+
+
+def _gui_bundle(root: Path) -> tuple[Path, Path]:
+    src = root / "bundle"
+    src.mkdir()
+    (src / "desktop.py").write_bytes(b"print('heretic studio')\n")
+    (src / "heretic_studio.html").write_bytes(b"<!doctype html><title>Heretic Studio</title>\n")
+    backend = src / "backend"
+    backend.mkdir()
+    (backend / "requirements.txt").write_bytes(b"fastapi>=0.115.0,<1.0.0\n")
+    return src, root / "out" / "HereticStudio"
+
+
+def _sums_for(src: Path) -> str:
+    names = ["desktop.py", "heretic_studio.html", "backend/requirements.txt"]
+    lines = []
+    for name in names:
+        digest = hashlib.sha256((src / name).read_bytes()).hexdigest()
+        lines.append(f"{digest}  {name}")
+    return "\n".join(lines) + "\n"
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp -a "$ROOT/heretic_studio.html" "$ROOT/desktop.py" "$ROOT/LICENSE" "$ROOT/README.md" \
   "$ROOT/RELEASE_NOTES.md" "$ROOT/SECURITY.md" "$ROOT/CONTRIBUTING.md" \
   "$ROOT/run_desktop.bat" "$ROOT/run_desktop.sh" "$ROOT/build_pyinstaller.spec" \
+  "$ROOT/SHA256SUMS.txt" \
   "$APP/Contents/Resources/"
 cp -a "$ROOT/backend" "$ROOT/locales" "$ROOT/installer" "$APP/Contents/Resources/"
 find "$APP" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true

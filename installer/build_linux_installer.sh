@@ -19,6 +19,7 @@ copy_tree() {
   cp -a "$ROOT/heretic_studio.html" "$ROOT/desktop.py" "$ROOT/LICENSE" "$ROOT/README.md" \
     "$ROOT/RELEASE_NOTES.md" "$ROOT/SECURITY.md" "$ROOT/CONTRIBUTING.md" \
     "$ROOT/run_desktop.bat" "$ROOT/run_desktop.sh" "$ROOT/build_pyinstaller.spec" \
+    "$ROOT/SHA256SUMS.txt" \
     "$1/"
   cp -a "$ROOT/backend" "$ROOT/locales" "$ROOT/installer" "$1/"
   find "$1" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
@@ -26,7 +27,9 @@ copy_tree() {
 
 copy_tree "$APPDIR/usr/src"
 python3 -m pip --version >/dev/null 2>&1 || python3 -m ensurepip --upgrade
-python3 -m pip install --disable-pip-version-check --target "$APPDIR/usr/src/vendor" "pywebview>=5.3,<7"
+# Linux GUI backend: pywebview[pyside6]. PySide6 is LGPL-3.0.
+# pywebview[qt] installs PyQt6 (GPL-3.0-only) and is not used.
+python3 -m pip install --disable-pip-version-check --target "$APPDIR/usr/src/vendor" "pywebview[pyside6]>=5.3,<7"
 
 cat > "$APPDIR/heretic-studio.desktop" <<'EOF'
 [Desktop Entry]
@@ -75,7 +78,7 @@ STAGE="$DIST/linux-stage"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 copy_tree "$STAGE"
-python3 -m pip install --disable-pip-version-check --target "$STAGE/vendor" "pywebview>=5.3,<7"
+python3 -m pip install --disable-pip-version-check --target "$STAGE/vendor" "pywebview[pyside6]>=5.3,<7"
 cp "$ROOT/installer/linux-install.sh" "$STAGE/install-heretic-studio.sh"
 chmod +x "$STAGE/install-heretic-studio.sh"
 tar -czf "$ARCHIVE" -C "$STAGE" .

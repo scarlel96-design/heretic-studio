@@ -41,6 +41,7 @@ _add(root / "CONTRIBUTING.md", ".")
 _add(root / "run_desktop.bat", ".")
 _add(root / "run_desktop.sh", ".")
 _add(root / "build_pyinstaller.spec", ".")
+_add(root / "SHA256SUMS.txt", ".")
 
 try:
     extra_datas, extra_binaries, extra_hidden = collect_all("webview")

@@ -37,8 +37,10 @@ if [ -d "$SRC/installer" ]; then cp -a "$SRC/installer" "$DEST/"; fi
 
 python3 -m venv "$DEST/.venv"
 "$DEST/.venv/bin/python" -m pip install --disable-pip-version-check --upgrade -r "$DEST/backend/requirements.txt"
-"$DEST/.venv/bin/python" -m pip install --disable-pip-version-check "pywebview>=5.3,<7"
-"$DEST/.venv/bin/python" -c "import fastapi, uvicorn, pydantic, httpx, cryptography, webview"
+# Linux GUI backend: pywebview[pyside6]. PySide6 is LGPL-3.0.
+# pywebview[qt] installs PyQt6 (GPL-3.0-only) and is not used.
+"$DEST/.venv/bin/python" -m pip install --disable-pip-version-check "pywebview[pyside6]>=5.3,<7"
+"$DEST/.venv/bin/python" -c "import fastapi, uvicorn, pydantic, httpx, cryptography, webview, PySide6"
 
 ICON_LINE=""
 if [ -f "$DEST/installer/brand/heretic-studio.png" ]; then

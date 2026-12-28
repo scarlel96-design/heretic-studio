@@ -28,6 +28,22 @@ from urllib.parse import urlparse
 VERSION = "0.3.2"
 UPSTREAM_HERETIC = "https://github.com/p-e-w/heretic"
 LOCALE_CODES = ("en", "ko-KR", "ja", "zh-CN", "de", "es", "fr", "pt-BR")
+# Linux GUI backend record.
+# Chosen extra: pyside6 (pip requirement pywebview[pyside6]).
+# License: PySide6 is LGPL-3.0, which this AGPL-3.0-or-later installer may depend on.
+# Rejected: pywebview[qt], because that extra installs PyQt6 (GPL-3.0-only).
+# If the pyside6 extra cannot be pinned, setup names the GTK system packages and rolls back.
+LINUX_WEBVIEW_EXTRA = "pyside6"
+LINUX_WEBVIEW_REQUIREMENT = "pywebview[pyside6]>=5.3,<7"
+_OTHER_WEBVIEW_REQUIREMENT = "pywebview>=5.3,<7"
+_BASE_RUNTIME_PROBE = "import fastapi, uvicorn, pydantic, httpx, cryptography, webview"
+_LINUX_RUNTIME_PROBE = _BASE_RUNTIME_PROBE + ", PySide6"
+_LINUX_GTK_GUIDANCE = (
+    "pywebview[pyside6] is unavailable. Install GTK packages python3-gi, "
+    "python3-gi-cairo, gir1.2-gtk-3.0, and gir1.2-webkit2-4.1, then retry. "
+    "PyQt6 (pywebview[qt], GPL-3.0) is not used. Setup was rolled back."
+)
+_DEST_EXISTS = "The install folder already exists. Choose another path or uninstall first."
 PAYLOAD_ENTRIES = (
     "heretic_studio.html",
     "desktop.py",
@@ -124,6 +140,16 @@ class InstallResult:
     platform_name: str = "linux"
 
 
+@dataclass
+class _ShortcutRestore:
+    """Bytes or symlink target captured before a launcher path is replaced."""
+
+    path: Path
+    kind: str
+    payload: bytes = b""
+    target: str = ""
+
+
 def redact(text: str) -> str:
     """Mask token-shaped substrings before they reach a log or an error."""
     if not text:
@@ -210,6 +236,43 @@ def parse_sha256sums(text: str) -> dict[str, str]:
     if not found:
         raise InstallError("SHA256SUMS.txt is empty.")
     return found
+
+
+def read_sha256sums_file(path: Path) -> str:
+    """Read a bundle ``SHA256SUMS.txt`` as LF text.
+
+    A missing or empty manifest is an error. CRLF and CR line endings are
+    normalized to LF before the text is parsed or returned.
+    """
+    if path.is_symlink() or not path.is_file():
+        raise InstallError("SHA256SUMS.txt is missing. Setup was rolled back.")
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise InstallError("SHA256SUMS.txt is missing. Setup was rolled back.") from exc
+    text = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n").decode("utf-8")
+    if "\r" in text:
+        text = text.replace("\r", "")
+    if not text.endswith("\n"):
+        text += "\n"
+    parse_sha256sums(text)
+    return text
+
+
+def webview_requirement(platform_name: str) -> str:
+    """Pip requirement for the Studio GUI runtime on ``platform_name``."""
+    if platform_name != "linux":
+        return _OTHER_WEBVIEW_REQUIREMENT
+    if LINUX_WEBVIEW_EXTRA != "pyside6":
+        raise InstallError(_LINUX_GTK_GUIDANCE)
+    return LINUX_WEBVIEW_REQUIREMENT
+
+
+def runtime_probe(platform_name: str) -> str:
+    """Import check for the runtime. Linux also imports the chosen GUI backend."""
+    if platform_name == "linux":
+        return _LINUX_RUNTIME_PROBE
+    return _BASE_RUNTIME_PROBE
 
 
 def assert_https_url(url: str) -> str:
@@ -463,11 +526,22 @@ def prepare_gui_runtime(
         raise InstallError("Could not prepare the setup GUI runtime.")
     runtime = venv_interpreter(venv_dir, host)
     code = run_argv(
-        [str(runtime), "-m", "pip", "install", "--disable-pip-version-check", "pywebview>=5.3,<7"],
+        [
+            str(runtime),
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            webview_requirement(host),
+        ],
         runner=runner,
     )
     if code != 0:
         raise InstallError("Could not install pywebview for the setup window.")
+    if host == "linux":
+        code = run_argv([str(runtime), "-c", "import webview, PySide6"], runner=runner)
+        if code != 0:
+            raise InstallError("Could not import the PySide6 GUI backend for the setup window.")
     return runtime
 
 
@@ -659,6 +733,34 @@ def _unlink_leaf_symlink(path: Path) -> None:
         path.unlink()
 
 
+def _capture_shortcut(path: Path) -> _ShortcutRestore:
+    """Remember a launcher path before it is replaced. Directories are refused."""
+    if path.is_symlink():
+        return _ShortcutRestore(path, "symlink", target=os.readlink(path))
+    if path.exists() and path.is_dir():
+        raise InstallError("Refusing to replace a directory with a shortcut.")
+    if path.exists():
+        return _ShortcutRestore(path, "file", payload=path.read_bytes())
+    return _ShortcutRestore(path, "absent")
+
+
+def _restore_shortcut(item: _ShortcutRestore) -> None:
+    """Put back one launcher. A directory is left in place."""
+    path = item.path
+    if path.exists() and path.is_dir() and not path.is_symlink():
+        return
+    if item.kind == "absent":
+        if path.is_symlink() or path.exists():
+            path.unlink()
+        return
+    if path.is_symlink() or path.exists():
+        path.unlink()
+    if item.kind == "symlink":
+        path.symlink_to(item.target)
+        return
+    path.write_bytes(item.payload)
+
+
 def _write_shortcut(
     path: Path,
     target: Path,
@@ -706,6 +808,7 @@ def apply_shortcuts(
     dest: Path,
     runtime: Path,
     created: list[Path] | None = None,
+    restores: list[_ShortcutRestore] | None = None,
 ) -> tuple[list[Path], list[Path]]:
     home = request.home or Path.home()
     environ = request.environ or {}
@@ -713,6 +816,8 @@ def apply_shortcuts(
     target = resolve_inside(payload_dir, "desktop.py")
     if created is None:
         created = []
+    if restores is None:
+        restores = []
     plans: list[tuple[str, Path]] = []
     if request.desktop:
         filename = "Heretic Studio.lnk" if request.platform_name == "win32" else "heretic-studio.desktop"
@@ -732,19 +837,17 @@ def apply_shortcuts(
     for kind, path in plans:
         safe = resolve_inside(roots[kind], path, follow_symlinks=False)
         link_target = dest if request.platform_name == "darwin" else target
-        try:
-            _write_shortcut(
-                safe,
-                link_target,
-                platform_name=request.platform_name,
-                runner=request.runner,
-                shortcut_writer=request.shortcut_writer,
-                runtime=runtime,
-            )
-        except Exception:
-            if safe.exists() or safe.is_symlink():
-                created.append(safe)
-            raise
+        if not safe.is_symlink() and safe.exists() and safe.is_dir():
+            raise InstallError("Refusing to replace a directory with a shortcut.")
+        restores.append(_capture_shortcut(safe))
+        _write_shortcut(
+            safe,
+            link_target,
+            platform_name=request.platform_name,
+            runner=request.runner,
+            shortcut_writer=request.shortcut_writer,
+            runtime=runtime,
+        )
         created.append(safe)
     return created, [roots[name] for name in ("desktop", "start_menu", "app_launcher")]
 
@@ -909,23 +1012,18 @@ def _safe_rmtree(path: Path) -> None:
     shutil.rmtree(path)
 
 
-def _unlink_shortcut(path: Path) -> None:
-    try:
-        if path.is_symlink() or (path.exists() and not path.is_dir()):
-            path.unlink()
-    except OSError:
-        pass
-
-
 def _rollback(
     staging: Path | None,
     dest: Path | None,
-    shortcuts: list[Path],
+    restores: list[_ShortcutRestore],
     committed: bool,
     token: str | None,
 ) -> None:
-    for shortcut in shortcuts:
-        _unlink_shortcut(shortcut)
+    for item in restores:
+        try:
+            _restore_shortcut(item)
+        except OSError:
+            continue
     if committed and dest is not None:
         _remove_owned_dir(dest, token)
     elif staging is not None:
@@ -990,17 +1088,19 @@ def _provision_backend(request: InstallRequest, payload_dir: Path) -> Path:
             "pip",
             "install",
             "--disable-pip-version-check",
-            "pywebview>=5.3,<7",
+            webview_requirement(request.platform_name),
         ],
         runner=request.runner,
     )
     if code != 0:
         raise InstallError("Could not install pywebview for Heretic Studio. Setup was rolled back.")
     code = run_argv(
-        [str(runtime), "-c", "import fastapi, uvicorn, pydantic, httpx, cryptography, webview"],
+        [str(runtime), "-c", runtime_probe(request.platform_name)],
         runner=request.runner,
     )
     if code != 0:
+        if request.platform_name == "linux":
+            raise InstallError("The Linux GUI backend failed to import. Setup was rolled back.")
         raise InstallError("The Heretic Studio runtime is missing required packages. Setup was rolled back.")
     return runtime
 
@@ -1017,7 +1117,7 @@ def perform_install(request: InstallRequest) -> InstallResult:
         raise InstallError("Python 3.10 or newer is required.")
     dest = normalize_destination(str(request.dest), allowed_root=request.allowed_root)
     if dest.exists():
-        raise InstallError("The install folder already exists. Choose another path or uninstall first.")
+        raise InstallError(_DEST_EXISTS)
     free = request.free_bytes if request.free_bytes is not None else free_bytes_at(dest)
     if free < request.required_bytes:
         raise InstallError(
@@ -1028,6 +1128,7 @@ def perform_install(request: InstallRequest) -> InstallResult:
     owner_token: str | None = None
     committed = False
     shortcuts: list[Path] = []
+    restores: list[_ShortcutRestore] = []
     try:
         _checkpoint(request.cancel)
         staging, owner_token = _create_private_staging(dest)
@@ -1051,7 +1152,7 @@ def perform_install(request: InstallRequest) -> InstallResult:
         _checkpoint(request.cancel)
         _progress(request, "shortcuts", 84, "Creating shortcuts.")
         _roots_out: list[Path] = []
-        _, _roots_out = apply_shortcuts(request, payload_dir, dest, runtime, shortcuts)
+        _, _roots_out = apply_shortcuts(request, payload_dir, dest, runtime, shortcuts, restores)
         roots = _roots_out
         if request.install_heretic_llm:
             _checkpoint(request.cancel)
@@ -1083,7 +1184,7 @@ def perform_install(request: InstallRequest) -> InstallResult:
             platform_name=request.platform_name,
         )
     except Exception:
-        _rollback(staging, dest, shortcuts, committed, owner_token)
+        _rollback(staging, dest, restores, committed, owner_token)
         raise
 
 
@@ -1229,10 +1330,12 @@ class SetupAPI:
             "phase": "idle",
             "log": [],
             "error": "",
+            "error_code": "",
             "done": False,
             "cancelled": False,
             "dest": "",
         }
+        self._runner: Runner | None = None
         self._cancel = CancelToken()
         self._thread: threading.Thread | None = None
         self._window = None
@@ -1313,6 +1416,34 @@ class SetupAPI:
             dest = normalize_destination(str(raw.get("dest") or ""))
         except InstallError as exc:
             return {"ok": False, "error": str(exc)}
+        if dest.exists():
+            self._set(
+                running=False,
+                progress=0,
+                phase="exists",
+                log=[],
+                error=_DEST_EXISTS,
+                error_code="dest_exists",
+                done=False,
+                cancelled=False,
+                dest=str(dest),
+            )
+            return {"ok": False, "error": _DEST_EXISTS, "error_code": "dest_exists"}
+        try:
+            read_sha256sums_file(bundle_root() / "SHA256SUMS.txt")
+        except InstallError as exc:
+            self._set(
+                running=False,
+                progress=0,
+                phase="error",
+                log=[],
+                error=str(exc),
+                error_code="",
+                done=False,
+                cancelled=False,
+                dest=str(dest),
+            )
+            return {"ok": False, "error": str(exc)}
         self._cancel = CancelToken()
         self._result = None
         self._set(
@@ -1321,6 +1452,7 @@ class SetupAPI:
             phase="dependencies",
             log=["Checking Python and disk space."],
             error="",
+            error_code="",
             done=False,
             cancelled=False,
             dest=str(dest),
@@ -1329,14 +1461,33 @@ class SetupAPI:
         self._thread.start()
         return {"ok": True}
 
+    def uninstall_existing(self, options: object) -> dict[str, object]:
+        """Remove an existing install with ``uninstall`` only, then the caller may retry.
+
+        This does not delete a folder that has no install manifest, and it does
+        not follow a symlink to remove another directory.
+        """
+        raw = options if isinstance(options, dict) else {}
+        try:
+            dest = normalize_destination(str(raw.get("dest") or ""))
+            uninstall(dest)
+        except InstallError as exc:
+            return {"ok": False, "error": redact(str(exc))}
+        return {"ok": True}
+
+    def _on_progress(self, phase: str, pct: int, line: str) -> None:
+        self._set(progress=pct, phase=phase)
+        self._log(line)
+
     def _run_install(self, raw: dict, dest: Path) -> None:
         try:
             root = bundle_root()
             present = [entry for entry in PAYLOAD_ENTRIES if (root / entry).exists()]
             if "desktop.py" not in present or "heretic_studio.html" not in present:
                 raise InstallError("The setup bundle is missing Heretic Studio files.")
-            self._set(progress=12, phase="copy")
-            self._log("Copying files.")
+            if dest.exists():
+                raise InstallError(_DEST_EXISTS)
+            sums_text = read_sha256sums_file(root / "SHA256SUMS.txt")
             home = Path.home()
             writable = sys.platform == "darwin" and os.access(Path("/Applications"), os.W_OK)
             request = InstallRequest(
@@ -1353,21 +1504,35 @@ class SetupAPI:
                 install_heretic_llm=_as_bool(raw.get("heretic_llm")),
                 accept_license=True,
                 cancel=self._cancel,
+                runner=self._runner,
                 applications_writable=writable,
                 python_exe=resolve_python_exe(),
+                sums_text=sums_text,
+                on_progress=self._on_progress,
             )
-            self._set(progress=55, phase="verify")
-            self._log("Verifying copied files.")
             result = perform_install(request)
             self._result = result
             self._set(progress=100, phase="done", running=False, done=True, dest=str(result.dest))
             self._log(f"Installed to {result.dest}")
         except InstallCancelled as exc:
-            self._set(running=False, cancelled=True, error=str(exc), phase="cancelled")
+            self._set(running=False, cancelled=True, error=str(exc), error_code="", phase="cancelled", progress=0)
         except InstallError as exc:
-            self._set(running=False, error=redact(str(exc)), phase="error")
+            code = "dest_exists" if str(exc) == _DEST_EXISTS else ""
+            self._set(
+                running=False,
+                error=redact(str(exc)),
+                error_code=code,
+                phase="exists" if code == "dest_exists" else "error",
+                progress=0,
+            )
         except Exception:
-            self._set(running=False, error="Setup failed. Temporary files were removed.", phase="error")
+            self._set(
+                running=False,
+                error="Setup failed. Temporary files were removed.",
+                error_code="",
+                phase="error",
+                progress=0,
+            )
 
     def launch(self) -> dict[str, object]:
         if self._result is None:
