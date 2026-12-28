@@ -678,4 +678,70 @@ mod tests {
         good.env("HERETIC_STUDIO_TOKEN", token);
         assert!(reject_token_in_argv(&good, token).is_ok());
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_job_terminates_child_when_last_handle_closes() {
+        use super::{assign_job, close_job, BackendProcess};
+        use std::io::{BufRead, BufReader};
+        use std::process::Stdio;
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sidecar::tests::windows_job_child_fixture",
+                "--nocapture",
+            ])
+            .env("HERETIC_TEST_WAIT_FOR_JOB", "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let job = match assign_job(&child) {
+            Ok(job) => job,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{error}");
+            }
+        };
+        let stdout = child.stdout.take().unwrap();
+        let (ready, handshake) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if line == "job-fixture-ready" {
+                    let _ = ready.send(());
+                }
+            }
+        });
+        let mut process = BackendProcess {
+            child: Some(child),
+            job,
+        };
+        handshake
+            .recv_timeout(Duration::from_secs(5))
+            .expect("test child did not report readiness");
+        close_job(&mut process);
+        let mut child = process.child.take().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("test child survived closing the Job Object");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_job_child_fixture() {
+        if std::env::var_os("HERETIC_TEST_WAIT_FOR_JOB").is_some() {
+            println!("job-fixture-ready");
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+    }
 }

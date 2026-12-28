@@ -47,6 +47,16 @@ body,
   overflow: hidden;
 }
 
+.shell[data-backend="error"] {
+  grid-template-rows: 36px auto minmax(0, 1fr);
+}
+
+.backend-startup-error {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--bar-border);
+  background: var(--bar-bg);
+}
+
 .feature-frame {
   display: block;
   width: 100%;

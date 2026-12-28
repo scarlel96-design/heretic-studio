@@ -8,6 +8,7 @@ process behind.
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import shutil
@@ -41,10 +42,7 @@ def _outside_work() -> Path:
         root = candidate.resolve()
         if root == repo or repo in root.parents:
             continue
-        work = root / f"heretic-sidecar-outside-{os.getpid()}"
-        if work.resolve() == repo or repo in work.resolve().parents:
-            continue
-        return work
+        return Path(tempfile.mkdtemp(prefix="heretic-sidecar-outside-", dir=root))
     raise RuntimeError("could not find a directory outside the repository")
 
 
@@ -170,47 +168,48 @@ def _process_state(stat_text: str) -> str:
     return stat_text[end + 2]
 
 
-def _matching_pids() -> list[int]:
+def _matching_pids(executable: Path) -> list[int]:
+    """Find processes for this fixture's executable path."""
     found: list[int] = []
+    expected = os.path.normcase(str(executable.resolve()))
     if os.name == "nt":
         proc = subprocess.run(
-            ["tasklist", "/FO", "CSV", "/NH"],
+            [
+                "powershell", "-NoProfile", "-Command",
+                "Get-CimInstance Win32_Process | Select-Object ProcessId,ExecutablePath | ConvertTo-Csv -NoTypeInformation",
+            ],
             check=False,
             capture_output=True,
             text=True,
         )
-        for line in proc.stdout.splitlines():
-            if "heretic-studio-backend" not in line.lower():
-                continue
-            parts = [part.strip('"') for part in line.split('","')]
-            if len(parts) >= 2 and parts[1].isdigit():
-                found.append(int(parts[1]))
+        if proc.returncode != 0:
+            raise RuntimeError("could not list Windows fixture processes")
+        for row in csv.DictReader(proc.stdout.splitlines()):
+            pid = row.get("ProcessId") or ""
+            path = row.get("ExecutablePath") or ""
+            if pid.isdigit() and os.path.normcase(path) == expected:
+                found.append(int(pid))
         return found
-
     proc_root = Path("/proc")
     if proc_root.is_dir():
         for entry in proc_root.iterdir():
             if not entry.name.isdigit():
                 continue
             try:
-                cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
+                path = os.readlink(entry / "exe")
                 state = _process_state((entry / "stat").read_text(encoding="utf-8", errors="replace"))
             except OSError:
                 continue
-            if "heretic-studio-backend" not in cmdline or "smoke_sidecar_outside.py" in cmdline:
-                continue
-            if state == "Z":
-                continue
-            found.append(int(entry.name))
+            if path == expected and state != "Z":
+                found.append(int(entry.name))
         return found
-
-    proc = subprocess.run(["ps", "-ax", "-o", "pid=,command="], check=False, capture_output=True, text=True)
+    proc = subprocess.run(["ps", "-axww", "-o", "pid=,command="], check=False, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError("could not list fixture processes")
     for line in proc.stdout.splitlines():
-        if "heretic-studio-backend" not in line or "smoke_sidecar_outside.py" in line:
-            continue
-        pid_text = line.strip().split(maxsplit=1)[0]
-        if pid_text.isdigit():
-            found.append(int(pid_text))
+        row = line.strip().split(maxsplit=1)
+        if len(row) == 2 and row[0].isdigit() and row[1] == expected:
+            found.append(int(row[0]))
     return found
 
 
@@ -372,7 +371,13 @@ def _kill_tree(pid: int) -> None:
     except PermissionError:
         pass
     deadline = time.monotonic() + 5
-    while time.monotonic() < deadline and _matching_pids():
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            break
         time.sleep(0.2)
     try:
         os.killpg(pid, signal.SIGKILL)
@@ -404,8 +409,6 @@ def main() -> int:
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    if work.exists():
-        shutil.rmtree(work)
     trap_dir = work / "trap"
     log_out = work / "stdout.txt"
     log_err = work / "stderr.txt"
@@ -480,8 +483,8 @@ def main() -> int:
             try:
                 proc.wait(timeout=EXIT_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
-                _kill_tree(proc.pid)
-                proc.wait(timeout=5)
+                print("sidecar did not exit after stdin closed", file=sys.stderr)
+                return 1
 
         trap_text = marker.read_text(encoding="utf-8").strip()
         if trap_text:
@@ -490,16 +493,11 @@ def main() -> int:
             return 1
 
         deadline = time.monotonic() + 10
-        leftovers = _matching_pids()
+        leftovers = _matching_pids(dest)
         while leftovers and time.monotonic() < deadline:
             time.sleep(0.4)
-            leftovers = _matching_pids()
+            leftovers = _matching_pids(dest)
         if leftovers:
-            for pid in leftovers:
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except OSError:
-                    pass
             print(f"leftover sidecar processes: {leftovers}", file=sys.stderr)
             return 1
 
@@ -516,7 +514,8 @@ def main() -> int:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
-        shutil.rmtree(work, ignore_errors=True)
+        if work.resolve() == work and work.name.startswith("heretic-sidecar-outside-"):
+            shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":

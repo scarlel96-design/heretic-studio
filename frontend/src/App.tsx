@@ -14,6 +14,7 @@ export function App() {
   const [localeCount, setLocaleCount] = useState(0);
   const session = readSession();
   const backendReady = session.baseUrl.startsWith("http://127.0.0.1") && session.token.length > 0;
+  const backendStatus = session.error ? "error" : backendReady ? "ready" : "preview";
 
   useEffect(() => {
     const onHash = () => setView(currentView());
@@ -41,9 +42,12 @@ export function App() {
       data-locale-count={localeCount}
       data-locale-expected={LOCALE_FILES.length}
       data-locale-source="locales"
-      data-backend={backendReady ? "ready" : "preview"}
+      data-backend={backendStatus}
     >
       <TitleBar />
+      {backendStatus === "error" && (
+        <div className="backend-startup-error" role="alert">Local backend did not start. Restart Heretic Studio to try again.</div>
+      )}
       {view === "setup" ? <SetupView /> : <StudioView />}
     </div>
   );
