@@ -40,6 +40,8 @@ LINUX_WEBVIEW_REQUIREMENT = "pywebview[pyside6]>=5.3,<7"
 _OTHER_WEBVIEW_REQUIREMENT = "pywebview>=5.3,<7"
 _BASE_RUNTIME_PROBE = "import fastapi, uvicorn, pydantic, httpx, cryptography, webview"
 _LINUX_RUNTIME_PROBE = _BASE_RUNTIME_PROBE + ", PySide6"
+# Importing the Cocoa backend loads PyObjC. A pure-Python webview import does not.
+_COCOA_BACKEND_PROBE = "import webview.platforms.cocoa"
 _LINUX_GTK_GUIDANCE = (
     "pywebview[pyside6] is unavailable. Install GTK packages python3-gi, "
     "python3-gi-cairo, gir1.2-gtk-3.0, and gir1.2-webkit2-4.1, then retry. "
@@ -546,7 +548,67 @@ def prepare_gui_runtime(
         code = run_argv([str(runtime), "-c", "import webview, PySide6"], runner=runner)
         if code != 0:
             raise InstallError("Could not import the PySide6 GUI backend for the setup window.")
+    if host == "darwin":
+        code = run_argv([str(runtime), "-c", _COCOA_BACKEND_PROBE], runner=runner)
+        if code != 0:
+            raise InstallError("Could not import the Cocoa GUI backend for the setup window.")
     return runtime
+
+
+def _cocoa_backend_ready(python_exe: str, runner: Runner | None) -> bool:
+    """True when ``python_exe`` can load PyObjC's Cocoa modules."""
+    return run_argv([python_exe, "-c", _COCOA_BACKEND_PROBE], runner=runner) == 0
+
+
+def provision_macos_cocoa(
+    *,
+    python_exe: str,
+    runner: Runner | None,
+    venv_parent: Path,
+    platform_name: str | None = None,
+    frozen_executable: str | None = None,
+) -> Path:
+    """Return an interpreter whose Cocoa backend imports, or raise.
+
+    The returned interpreter is the target machine's Python when that
+    interpreter can already load Cocoa. Otherwise it is a virtualenv built
+    by that same Python. This does not open the setup window.
+    """
+    host = sys.platform if platform_name is None else platform_name
+    if host != "darwin":
+        raise InstallError("The Cocoa GUI backend is only provisioned on macOS.")
+    frozen = frozen_executable if frozen_executable is not None else (
+        sys.executable if getattr(sys, "frozen", False) else None
+    )
+    if frozen and Path(python_exe).resolve() == Path(frozen).resolve():
+        raise InstallError("Refusing to use the setup executable as Python.")
+    if _cocoa_backend_ready(python_exe, runner):
+        return Path(python_exe)
+    return prepare_gui_runtime(
+        python_exe=python_exe,
+        runner=runner,
+        venv_parent=venv_parent,
+        platform_name="darwin",
+        frozen_executable=frozen_executable,
+    )
+
+
+def _provision_macos_cocoa_cli() -> int:
+    """Print the Cocoa-capable interpreter. The caller opens setup afterwards."""
+    if sys.platform != "darwin":
+        print("The Cocoa GUI backend is only provisioned on macOS.", file=sys.stderr)
+        return 1
+    try:
+        runtime = provision_macos_cocoa(
+            python_exe=sys.executable,
+            runner=None,
+            venv_parent=gui_runtime_dir().parent,
+        )
+    except InstallError as exc:
+        print(redact(str(exc)), file=sys.stderr)
+        return 1
+    print(str(runtime))
+    return 0
 
 
 def ensure_gui_runtime(
@@ -558,19 +620,38 @@ def ensure_gui_runtime(
     platform_name: str | None = None,
     frozen_executable: str | None = None,
 ) -> Path | None:
-    """Return a replacement interpreter when pywebview is missing.
+    """Return a replacement interpreter when the GUI backend is not ready.
 
-    ``None`` means the current interpreter can already import the GUI runtime.
+    ``None`` means the current interpreter can import pywebview and, on
+    macOS, the Cocoa backend. A successful pure-Python import is not enough
+    on macOS.
     """
+    host = sys.platform if platform_name is None else platform_name
     load = importer or _load_webview
     try:
         load()
     except ImportError:
+        if host == "darwin":
+            return provision_macos_cocoa(
+                python_exe=python_exe,
+                runner=runner,
+                venv_parent=venv_parent,
+                platform_name="darwin",
+                frozen_executable=frozen_executable,
+            )
         return prepare_gui_runtime(
             python_exe=python_exe,
             runner=runner,
             venv_parent=venv_parent,
             platform_name=platform_name,
+            frozen_executable=frozen_executable,
+        )
+    if host == "darwin" and not _cocoa_backend_ready(python_exe, runner):
+        return provision_macos_cocoa(
+            python_exe=python_exe,
+            runner=runner,
+            venv_parent=venv_parent,
+            platform_name="darwin",
             frozen_executable=frozen_executable,
         )
     return None
@@ -583,6 +664,9 @@ def _load_webview() -> object:
         webview = None
     if webview is not None:
         return webview
+    # A macOS vendor tree carries PyObjC extensions from the build machine.
+    if sys.platform == "darwin":
+        raise ImportError("pywebview is not installed")
     vendor = bundle_root() / "vendor"
     if vendor.is_dir() and str(vendor) not in sys.path:
         sys.path.insert(0, str(vendor))
@@ -787,6 +871,29 @@ def _restore_shortcut(item: _ShortcutRestore) -> None:
     path.write_bytes(item.payload)
 
 
+def _require_stored_executable_bit() -> bool:
+    """Unix hosts keep the mode chmod just set. Windows does not."""
+    return os.name == "posix"
+
+
+def _desktop_mode_executable(path: Path) -> bool:
+    return bool(path.stat().st_mode & 0o111)
+
+
+def _grant_linux_desktop_executable(path: Path) -> None:
+    """Make a Desktop launcher executable before its ownership fingerprint.
+
+    Application-menu entries are not passed here. A missing execute bit after
+    chmod is a failure on hosts that store Unix modes.
+    """
+    try:
+        path.chmod(path.stat().st_mode | 0o755)
+    except OSError as exc:
+        raise InstallError("Linux Desktop shortcut is not executable.") from exc
+    if _require_stored_executable_bit() and not _desktop_mode_executable(path):
+        raise InstallError("Linux Desktop shortcut is not executable.")
+
+
 def _write_shortcut(
     path: Path,
     target: Path,
@@ -795,6 +902,7 @@ def _write_shortcut(
     runner: Runner | None,
     shortcut_writer: ShortcutWriter | None,
     runtime: Path,
+    desktop_executable: bool = False,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     _unlink_leaf_symlink(path)
@@ -810,6 +918,8 @@ def _write_shortcut(
             ),
             encoding="utf-8",
         )
+        if desktop_executable:
+            _grant_linux_desktop_executable(path)
         return
     if platform_name == "darwin":
         if path.exists():
@@ -873,6 +983,7 @@ def apply_shortcuts(
             runner=request.runner,
             shortcut_writer=request.shortcut_writer,
             runtime=runtime,
+            desktop_executable=kind == "desktop" and request.platform_name not in {"win32", "darwin"},
         )
         created.append(safe)
     return created, [roots[name] for name in ("desktop", "start_menu", "app_launcher")]
@@ -1795,6 +1906,8 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] == "--install-linux-fallback":
         return install_linux_fallback(args[1:])
+    if args and args[0] == "--provision-macos-cocoa":
+        return _provision_macos_cocoa_cli()
     if args and args[0] == "--uninstall":
         if len(args) < 2:
             print("Usage: setup_app.py --uninstall <install-dir>", file=sys.stderr)

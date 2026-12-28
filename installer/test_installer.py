@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -42,6 +43,7 @@ from installer.setup_app import (  # noqa: E402
     normalize_destination,
     parse_sha256sums,
     perform_install,
+    provision_macos_cocoa,
     resolve_inside,
     resolve_python_exe,
     run_argv,
@@ -621,15 +623,22 @@ class InstallerSecurityTests(unittest.TestCase):
                     importer=_missing,
                     frozen_executable=fake,
                 )
-        for name in ("build_macos_dmg.sh", "build_linux_installer.sh"):
-            text = (ROOT / "installer" / name).read_text(encoding="utf-8")
-            self.assertIn("--target", text)
-            self.assertIn("vendor", text)
-            self.assertNotIn("pywebview[qt]", _uncommented(text))
-        mac_build = (ROOT / "installer" / "build_macos_dmg.sh").read_text(encoding="utf-8")
         linux_build = (ROOT / "installer" / "build_linux_installer.sh").read_text(encoding="utf-8")
-        self.assertIn("pywebview>=5.3,<7", mac_build)
+        self.assertIn("--target", linux_build)
+        self.assertIn("vendor", linux_build)
+        self.assertNotIn("pywebview[qt]", _uncommented(linux_build))
         self.assertIn("pywebview[pyside6]>=5.3,<7", linux_build)
+        mac_build = (ROOT / "installer" / "build_macos_dmg.sh").read_text(encoding="utf-8")
+        self.assertNotIn("pywebview[qt]", _uncommented(mac_build))
+        self.assertNotIn("--target", _uncommented(mac_build))
+        marker = "cat > \"$APP/Contents/MacOS/launch\" <<'EOF'\n"
+        launch = mac_build.split(marker, 1)[1].split("\nEOF\n", 1)[0]
+        self.assertNotIn("exec python3 ", launch)
+        self.assertIn("--provision-macos-cocoa", launch)
+        cocoa_at = launch.index("import webview.platforms.cocoa")
+        exec_at = launch.index('exec "$RUNTIME"')
+        self.assertLess(cocoa_at, exec_at)
+        self.assertEqual(webview_requirement("darwin"), "pywebview>=5.3,<7")
         self.assertIn("SHA256SUMS.txt", linux_build)
         self.assertIn("SHA256SUMS.txt", mac_build)
 
@@ -1483,6 +1492,142 @@ class InstallerSecurityTests(unittest.TestCase):
 
     def test_setup_ui_failure_offers_back_and_retry(self) -> None:
         _assert_setup_recovery(self)
+
+    def test_macos_cocoa_is_checked_before_setup_opens(self) -> None:
+        probe = "import webview.platforms.cocoa"
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            ready_calls: list[list[str]] = []
+
+            def _ready(argv: list[str]) -> int:
+                ready_calls.append(list(argv))
+                return 0
+
+            runtime = provision_macos_cocoa(
+                python_exe=sys.executable,
+                runner=_ready,
+                venv_parent=parent / "ready",
+                platform_name="darwin",
+            )
+            self.assertEqual(runtime, Path(sys.executable))
+            self.assertEqual(ready_calls, [[sys.executable, "-c", probe]])
+            self.assertFalse(any("pip" in argv for argv in ready_calls))
+
+            failed: list[list[str]] = []
+
+            def _broken(argv: list[str]) -> int:
+                failed.append(list(argv))
+                if argv[-1] == probe:
+                    return 1
+                return 0
+
+            with self.assertRaises(InstallError) as caught:
+                provision_macos_cocoa(
+                    python_exe=sys.executable,
+                    runner=_broken,
+                    venv_parent=parent / "broken",
+                    platform_name="darwin",
+                )
+            self.assertIn("Cocoa", str(caught.exception))
+            self.assertTrue(any(argv[-1] == probe for argv in failed))
+            self.assertFalse(any("setup_app.py" in part for argv in failed for part in argv))
+
+            repaired: list[list[str]] = []
+
+            def _repair(argv: list[str]) -> int:
+                repaired.append(list(argv))
+                if argv[-1] == probe and Path(argv[0]) == Path(sys.executable):
+                    return 1
+                return 0
+
+            replacement = ensure_gui_runtime(
+                python_exe=sys.executable,
+                runner=_repair,
+                venv_parent=parent / "repair",
+                importer=lambda: object(),
+                platform_name="darwin",
+            )
+            self.assertIsNotNone(replacement)
+            assert replacement is not None
+            self.assertEqual(replacement.name, "python")
+            self.assertEqual(replacement.parent.name, "bin")
+            pip_args = [argv for argv in repaired if "pip" in argv and "install" in argv]
+            self.assertEqual(len(pip_args), 1)
+            self.assertIn("pywebview>=5.3,<7", pip_args[0])
+            self.assertNotIn("pywebview[qt]", pip_args[0])
+            self.assertNotIn("PyQt6", pip_args[0])
+            self.assertEqual(pip_args[0][0], str(replacement))
+            probes = [argv for argv in repaired if argv[-1] == probe]
+            self.assertGreaterEqual(len(probes), 2)
+            self.assertEqual(probes[-1][0], str(replacement))
+            self.assertEqual(repaired[-1], probes[-1])
+
+        if sys.platform != "darwin":
+            buffer = io.StringIO()
+            with patch("installer.setup_app.sys.stderr", buffer):
+                self.assertEqual(main(["--provision-macos-cocoa"]), 1)
+            self.assertIn("only provisioned on macOS", buffer.getvalue())
+
+    def test_linux_desktop_shortcut_is_executable_before_fingerprint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            notes = home / "notes.txt"
+            notes.parent.mkdir(parents=True)
+            notes.write_text("keep", encoding="utf-8")
+            events: list[tuple[str, str]] = []
+            real_chmod = Path.chmod
+
+            def _spy_chmod(path: Path, mode: int) -> None:
+                events.append(("chmod", os.path.normcase(str(path))))
+                if mode & 0o111 != 0o111:
+                    raise AssertionError(f"executable bits were not requested for {path}")
+                real_chmod(path, mode)
+
+            real_fingerprint = shortcut_fingerprint
+
+            def _spy_fingerprint(path: Path) -> dict[str, str]:
+                events.append(("fingerprint", os.path.normcase(str(path))))
+                return real_fingerprint(path)
+
+            with (
+                patch.object(Path, "chmod", _spy_chmod),
+                patch("installer.setup_app.shortcut_fingerprint", _spy_fingerprint),
+            ):
+                result = perform_install(_request(src, dest, home, desktop=True, app_launcher=True))
+            desktop = home / "Desktop" / "heretic-studio.desktop"
+            menu = home / ".local" / "share" / "applications" / "heretic-studio.desktop"
+            self.assertEqual(notes.read_text(encoding="utf-8"), "keep")
+            desktop_key = os.path.normcase(str(desktop))
+            menu_key = os.path.normcase(str(menu))
+            desktop_events = [kind for kind, path in events if path == desktop_key]
+            menu_events = [kind for kind, path in events if path == menu_key]
+            self.assertEqual(desktop_events, ["chmod", "fingerprint"])
+            self.assertEqual(menu_events, ["fingerprint"])
+            self.assertNotIn("chmod", menu_events)
+            assert result.manifest is not None
+            recorded = json.loads(result.manifest.read_text(encoding="utf-8"))["shortcut_ownership"]
+            self.assertEqual(recorded[str(desktop)], shortcut_fingerprint(desktop))
+            self.assertEqual(recorded[str(menu)], shortcut_fingerprint(menu))
+            if os.name == "posix":
+                self.assertNotEqual(desktop.stat().st_mode & 0o111, 0)
+                self.assertEqual(menu.stat().st_mode & 0o111, 0)
+
+            bare = root / "out" / "rejected"
+            user_desktop = home / "Desktop" / "heretic-studio.desktop"
+            previous = user_desktop.read_bytes()
+            with (
+                patch("installer.setup_app._require_stored_executable_bit", return_value=True),
+                patch("installer.setup_app._desktop_mode_executable", return_value=False),
+            ):
+                with self.assertRaises(InstallError) as caught:
+                    perform_install(_request(src, bare, home, desktop=True, app_launcher=True))
+            self.assertIn("not executable", str(caught.exception))
+            self.assertFalse(bare.exists())
+            self.assertFalse(list(bare.parent.glob(f".{bare.name}.*.partial")))
+            self.assertEqual(notes.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(user_desktop.read_bytes(), previous)
+            self.assertTrue(result.dest.exists())
 
 
 def _uncommented(script: str) -> str:
