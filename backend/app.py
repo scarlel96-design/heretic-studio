@@ -56,6 +56,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(HostValidationMiddleware)
 app.add_middleware(
     CORSMiddleware,
+    allow_origins=["http://tauri.localhost", "tauri://localhost"],
     allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
     allow_credentials=False,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
@@ -242,8 +243,6 @@ def remove_secret(key_name: str) -> JSONResponse:
         return JSONResponse({"deleted": removed, "key": key_name})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
 
 
 @app.get(
