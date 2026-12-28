@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -99,6 +100,21 @@ def _tree(root: Path) -> tuple[Path, Path, Path]:
     (backend / "requirements.txt").write_text("fastapi>=0.115.0,<1.0.0\n", encoding="utf-8")
     dest = root / "out" / "HereticStudio"
     return src, dest, root / "home"
+
+
+def _heretic_llm_fails(argv: list[str]) -> int:
+    if "heretic-llm" in argv:
+        return 1
+    return 0
+
+
+def _skip_unless_posix(test: unittest.TestCase) -> None:
+    if os.name != "posix":
+        test.skipTest("POSIX mode checks run on Linux and macOS")
+
+
+def _posix_mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
 
 
 def _request(src: Path, dest: Path, home: Path, **overrides: object) -> InstallRequest:
@@ -1667,6 +1683,230 @@ class InstallerSecurityTests(unittest.TestCase):
             self.assertEqual(notes.read_text(encoding="utf-8"), "keep")
             self.assertEqual(user_desktop.read_bytes(), previous)
             self.assertTrue(result.dest.exists())
+
+    def _restore_desktop_mode(self, mode: int) -> None:
+        """Fail after replacing a Desktop launcher and require ``mode`` back."""
+        _skip_unless_posix(self)
+        previous_umask = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                src, dest, home = _tree(root)
+                desktop = home / "Desktop" / "heretic-studio.desktop"
+                desktop.parent.mkdir(parents=True)
+                original = b"[Desktop Entry]\nName=Original\nExec=original\n"
+                desktop.write_bytes(original)
+                desktop.chmod(mode)
+                kept = home / "notes.txt"
+                kept.write_text("keep", encoding="utf-8")
+                with self.assertRaises(InstallError):
+                    perform_install(
+                        _request(
+                            src,
+                            dest,
+                            home,
+                            desktop=True,
+                            install_heretic_llm=True,
+                            runner=_heretic_llm_fails,
+                        )
+                    )
+                self.assertEqual(desktop.read_bytes(), original)
+                self.assertFalse(desktop.is_symlink())
+                self.assertEqual(_posix_mode(desktop), mode)
+                self.assertEqual(kept.read_text(encoding="utf-8"), "keep")
+                self.assertFalse(dest.exists())
+                self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
+        finally:
+            os.umask(previous_umask)
+
+    def test_existing_0755_shortcut_mode_is_restored(self) -> None:
+        self._restore_desktop_mode(0o755)
+
+    def test_existing_0700_shortcut_mode_is_restored(self) -> None:
+        self._restore_desktop_mode(0o700)
+
+    def test_existing_0644_shortcut_mode_is_restored(self) -> None:
+        self._restore_desktop_mode(0o644)
+
+    def test_symlink_rollback_keeps_target_and_its_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            apps = home / ".local" / "share" / "applications"
+            apps.mkdir(parents=True)
+            other = apps / "other-app.desktop"
+            other.write_bytes(b"OTHER\n")
+            if os.name == "posix":
+                other.chmod(0o640)
+                before = _posix_mode(other)
+            link = apps / "heretic-studio.desktop"
+            try:
+                link.symlink_to("other-app.desktop")
+            except OSError:
+                self.skipTest("symlinks are not available")
+            from installer import setup_app as setup_module
+
+            captured = setup_module._capture_shortcut(link)
+            self.assertEqual(captured.kind, "symlink")
+            self.assertIsNone(captured.mode)
+            self.assertEqual(captured.target, "other-app.desktop")
+            with self.assertRaises(InstallError):
+                perform_install(
+                    _request(
+                        src,
+                        dest,
+                        home,
+                        app_launcher=True,
+                        install_heretic_llm=True,
+                        runner=_heretic_llm_fails,
+                    )
+                )
+            self.assertFalse(dest.exists())
+            self.assertTrue(link.is_symlink())
+            self.assertFalse(link.is_file() and not link.is_symlink())
+            self.assertEqual(os.readlink(link), "other-app.desktop")
+            self.assertEqual(other.read_bytes(), b"OTHER\n")
+            if os.name == "posix":
+                self.assertEqual(_posix_mode(other), before)
+                self.assertIsNone(setup_module._capture_shortcut(link).mode)
+
+    def test_absent_shortcut_is_removed_on_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            desktop = home / "Desktop" / "heretic-studio.desktop"
+            menu = home / ".local" / "share" / "applications" / "heretic-studio.desktop"
+            kept = home / "notes.txt"
+            kept.parent.mkdir(parents=True)
+            kept.write_text("keep", encoding="utf-8")
+            self.assertFalse(desktop.exists())
+            with self.assertRaises(InstallError):
+                perform_install(
+                    _request(
+                        src,
+                        dest,
+                        home,
+                        desktop=True,
+                        app_launcher=True,
+                        install_heretic_llm=True,
+                        runner=_heretic_llm_fails,
+                    )
+                )
+            self.assertFalse(desktop.exists())
+            self.assertFalse(desktop.is_symlink())
+            self.assertFalse(menu.exists())
+            self.assertEqual(kept.read_text(encoding="utf-8"), "keep")
+            self.assertFalse(dest.exists())
+            self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
+
+    def test_heretic_llm_failure_restores_shortcut_bytes_and_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            desktop = home / "Desktop" / "heretic-studio.desktop"
+            desktop.parent.mkdir(parents=True)
+            original = b"[Desktop Entry]\nName=Kept\nExec=kept\n"
+            desktop.write_bytes(original)
+            if os.name == "posix":
+                desktop.chmod(0o750)
+            previous_umask = os.umask(0o077)
+            try:
+                with self.assertRaises(InstallError) as caught:
+                    perform_install(
+                        _request(
+                            src,
+                            dest,
+                            home,
+                            desktop=True,
+                            install_heretic_llm=True,
+                            runner=_heretic_llm_fails,
+                        )
+                    )
+            finally:
+                os.umask(previous_umask)
+            self.assertIn("heretic-llm", str(caught.exception))
+            self.assertEqual(desktop.read_bytes(), original)
+            if os.name == "posix":
+                self.assertEqual(_posix_mode(desktop), 0o750)
+            self.assertFalse(dest.exists())
+
+    def test_shortcut_write_failure_restores_existing_shortcut(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            desktop = home / "Desktop" / "heretic-studio.desktop"
+            desktop.parent.mkdir(parents=True)
+            original = b"[Desktop Entry]\nName=Write\nExec=write\n"
+            desktop.write_bytes(original)
+            if os.name == "posix":
+                desktop.chmod(0o754)
+            real_write = Path.write_text
+
+            def _boom(path: Path, data: str, *args: object, **kwargs: object) -> int:
+                if path.name == "heretic-studio.desktop":
+                    raise OSError("shortcut write failed")
+                return real_write(path, data, *args, **kwargs)
+
+            with patch.object(Path, "write_text", _boom):
+                with self.assertRaises(OSError) as caught:
+                    perform_install(_request(src, dest, home, desktop=True))
+            self.assertIn("shortcut write failed", str(caught.exception))
+            self.assertEqual(desktop.read_bytes(), original)
+            if os.name == "posix":
+                self.assertEqual(_posix_mode(desktop), 0o754)
+            self.assertFalse(dest.exists())
+            self.assertFalse(list(dest.parent.glob(f".{dest.name}.*.partial")))
+
+    def test_application_menu_entry_is_not_executable(self) -> None:
+        _skip_unless_posix(self)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, dest, home = _tree(root)
+            result = perform_install(_request(src, dest, home, desktop=True, app_launcher=True))
+            desktop = home / "Desktop" / "heretic-studio.desktop"
+            menu = home / ".local" / "share" / "applications" / "heretic-studio.desktop"
+            self.assertIn(desktop, result.shortcuts)
+            self.assertIn(menu, result.shortcuts)
+            self.assertNotEqual(_posix_mode(desktop) & 0o111, 0)
+            self.assertEqual(_posix_mode(menu) & 0o111, 0)
+            self.assertFalse(menu.is_symlink())
+
+    def test_shortcut_permission_restore_failure_is_not_success(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            desktop = root / "heretic-studio.desktop"
+            desktop.write_bytes(b"OLD\n")
+            if os.name == "posix":
+                desktop.chmod(0o755)
+            from installer import setup_app as setup_module
+
+            captured = setup_module._capture_shortcut(desktop)
+            self.assertEqual(captured.kind, "file")
+            self.assertIsNotNone(captured.mode)
+            if os.name == "posix":
+                self.assertEqual(captured.mode, 0o755)
+                self.assertEqual(captured.mode, stat.S_IMODE(desktop.stat().st_mode))
+            desktop.write_bytes(b"NEW\n")
+            with patch.object(Path, "chmod", side_effect=OSError("chmod failed")):
+                with self.assertRaises(OSError) as caught:
+                    setup_module._restore_shortcut(captured)
+            self.assertIn("permissions", str(caught.exception).lower())
+            self.assertNotEqual(desktop.read_bytes(), b"")
+
+            if os.name != "posix":
+                return
+            desktop.write_bytes(b"OLD\n")
+            desktop.chmod(0o755)
+            captured = setup_module._capture_shortcut(desktop)
+            desktop.write_bytes(b"NEW\n")
+
+            class _WrongMode:
+                st_mode = stat.S_IFREG | 0o644
+
+            with patch.object(Path, "lstat", return_value=_WrongMode()):
+                with self.assertRaises(OSError) as mismatched:
+                    setup_module._restore_shortcut(captured)
+            self.assertIn("permissions", str(mismatched.exception).lower())
 
 
 def _uncommented(script: str) -> str:

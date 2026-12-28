@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -146,12 +147,17 @@ class InstallResult:
 
 @dataclass
 class _ShortcutRestore:
-    """Bytes or symlink target captured before a launcher path is replaced."""
+    """Bytes or symlink target captured before a launcher path is replaced.
+
+    ``mode`` is ``stat.S_IMODE`` of a regular file. Symlinks store only the
+    target and the link kind, never the target file's permissions.
+    """
 
     path: Path
     kind: str
     payload: bytes = b""
     target: str = ""
+    mode: int | None = None
 
 
 def redact(text: str) -> str:
@@ -850,12 +856,27 @@ def _capture_shortcut(path: Path) -> _ShortcutRestore:
     if path.exists() and path.is_dir():
         raise InstallError("Refusing to replace a directory with a shortcut.")
     if path.exists():
-        return _ShortcutRestore(path, "file", payload=path.read_bytes())
+        mode = stat.S_IMODE(path.lstat().st_mode)
+        return _ShortcutRestore(path, "file", payload=path.read_bytes(), mode=mode)
     return _ShortcutRestore(path, "absent")
 
 
+def _restore_file_mode(path: Path, mode: int) -> None:
+    """Put a regular file's permission bits back. Failure is not success."""
+    try:
+        path.chmod(mode)
+    except OSError as exc:
+        raise OSError("Could not restore shortcut permissions.") from exc
+    if os.name == "posix" and stat.S_IMODE(path.lstat().st_mode) != mode:
+        raise OSError("Could not restore shortcut permissions.")
+
+
 def _restore_shortcut(item: _ShortcutRestore) -> None:
-    """Put back one launcher. A directory is left in place."""
+    """Put back one launcher. A directory is left in place.
+
+    Regular files get their captured mode after the bytes. Symlinks are
+    recreated without chmod so the target file's mode is left alone.
+    """
     path = item.path
     if path.exists() and path.is_dir() and not path.is_symlink():
         return
@@ -869,6 +890,9 @@ def _restore_shortcut(item: _ShortcutRestore) -> None:
         path.symlink_to(item.target)
         return
     path.write_bytes(item.payload)
+    if item.mode is None:
+        raise OSError("Could not restore shortcut permissions.")
+    _restore_file_mode(path, item.mode)
 
 
 def _require_stored_executable_bit() -> bool:
