@@ -66,7 +66,7 @@ jobs:
   bundle:
     name: bundle (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false
       matrix:
@@ -76,16 +76,19 @@ jobs:
             platform: linux
             bundles: deb
             triple: x86_64-unknown-linux-gnu
+            timeout_minutes: 40
           - name: windows-x86_64
             os: windows-latest
             platform: windows
             bundles: nsis
             triple: x86_64-pc-windows-msvc
+            timeout_minutes: 40
           - name: macos-arm64
             os: macos-latest
             platform: macos
             bundles: app,dmg
             triple: aarch64-apple-darwin
+            timeout_minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -100,6 +103,20 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: Log runner architecture and verify Rust host triple
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "OS_ARCH=$(uname -m)"
+          rustc -vV
+          HOST_TRIPLE="$(rustc -vV | awk '/^host: / { print $2 }')"
+          echo "HOST_TRIPLE=$HOST_TRIPLE"
+          echo "EXPECTED_TRIPLE=${{ matrix.triple }}"
+          if [ "$HOST_TRIPLE" != "${{ matrix.triple }}" ]; then
+            echo "ERROR: Runner host triple '$HOST_TRIPLE' does not match expected '${{ matrix.triple }}'" >&2
+            exit 1
+          fi
 
       - name: Install Linux bundle libraries
         if: matrix.os == 'ubuntu-latest'
@@ -122,15 +139,58 @@ jobs:
       - name: Run sidecar outside the repository
         run: python scripts/smoke_sidecar_outside.py
 
-      # Tauri runs beforeBuildCommand from the repository root, so ../frontend
-      # points outside the checkout. Build the frontend here and skip that hook.
-      # frontendDist stays relative to src-tauri/tauri.conf.json.
-      - name: Build frontend inside the repository
-        run: npm --prefix frontend run build
-
-      - name: Build Tauri bundle
+      - name: Build Tauri bundle (default config)
         working-directory: src-tauri
-        run: npx --yes @tauri-apps/cli@2 build --bundles "${{ matrix.bundles }}" --config ci-skip-before-build.json
+        run: npx --yes @tauri-apps/cli@2 build --bundles "${{ matrix.bundles }}"
+
+      - name: Verify frontend/dist exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f frontend/dist/index.html || test -n "$(find frontend/dist -maxdepth 3 -name '*.html' -print -quit)"
 
       - name: Verify bundle contains sidecar
-        run: python scripts/verify_tauri_bundle.py --platform ${{ matrix.platform }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "dist-artifacts/${{ matrix.name }}"
+          python scripts/verify_tauri_bundle.py --platform ${{ matrix.platform }} | tee "dist-artifacts/${{ matrix.name }}/verify-bundle-${{ matrix.name }}.log"
+
+      - name: Stage bundle artifacts and generate SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE_DIR="dist-artifacts/${{ matrix.name }}"
+          mkdir -p "$STAGE_DIR"
+
+          case "${{ matrix.platform }}" in
+            windows)
+              cp src-tauri/target/release/bundle/nsis/*.exe "$STAGE_DIR/"
+              ;;
+            linux)
+              cp src-tauri/target/release/bundle/deb/*.deb "$STAGE_DIR/"
+              ;;
+            macos)
+              cp src-tauri/target/release/bundle/dmg/*.dmg "$STAGE_DIR/"
+              APP_DIR="$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' | head -n 1)"
+              test -n "$APP_DIR"
+              tar -C "$(dirname "$APP_DIR")" -czf "$STAGE_DIR/$(basename "$APP_DIR").tar.gz" "$(basename "$APP_DIR")"
+              ;;
+          esac
+
+          python scripts/write_bundle_checksums.py \
+            --dir "$STAGE_DIR" \
+            --output "$STAGE_DIR/SHA256SUMS-${{ matrix.name }}.txt" \
+            --manifest-json "$STAGE_DIR/manifest-${{ matrix.name }}.json"
+
+          python scripts/write_bundle_checksums.py \
+            --dir "$STAGE_DIR" \
+            --verify "$STAGE_DIR/SHA256SUMS-${{ matrix.name }}.txt"
+
+      - name: Upload bundle artifacts (7 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: heretic-studio-tauri-${{ matrix.name }}
+          path: dist-artifacts/${{ matrix.name }}/
+          retention-days: 7
+          if-no-files-found: error
