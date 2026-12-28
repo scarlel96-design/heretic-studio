@@ -122,9 +122,15 @@ jobs:
       - name: Run sidecar outside the repository
         run: python scripts/smoke_sidecar_outside.py
 
+      # Tauri runs beforeBuildCommand from the repository root, so ../frontend
+      # points outside the checkout. Build the frontend here and skip that hook.
+      # frontendDist stays relative to src-tauri/tauri.conf.json.
+      - name: Build frontend inside the repository
+        run: npm --prefix frontend run build
+
       - name: Build Tauri bundle
         working-directory: src-tauri
-        run: npx --yes @tauri-apps/cli@2 build --bundles "${{ matrix.bundles }}"
+        run: npx --yes @tauri-apps/cli@2 build --bundles "${{ matrix.bundles }}" --config ci-skip-before-build.json
 
       - name: Verify bundle contains sidecar
         run: python scripts/verify_tauri_bundle.py --platform ${{ matrix.platform }}
