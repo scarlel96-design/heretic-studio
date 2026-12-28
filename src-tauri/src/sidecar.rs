@@ -63,15 +63,20 @@ pub fn launch() -> Result<Session, String> {
         command.process_group(0);
     }
 
-    let child = command
+    let mut child = command
         .spawn()
         .map_err(|err| format!("Could not start backend sidecar: {err}"))?;
     #[cfg(windows)]
     let job = match assign_job(&child) {
         Ok(handle) => handle,
         Err(err) => {
-            eprintln!("Heretic Studio warning: Windows Job Object setup failed ({err}); falling back to process-tree kill on exit.");
-            0
+            let pid = child.id();
+            let _ = child.kill();
+            let _ = child.wait();
+            terminate_tree(pid);
+            return Err(format!(
+                "Refusing to run uncontained backend sidecar because Windows Job Object setup failed: {err}"
+            ));
         }
     };
     let mut process = BackendProcess {
