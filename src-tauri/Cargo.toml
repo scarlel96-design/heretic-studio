@@ -1,0 +1,29 @@
+[package]
+name = "heretic-studio"
+version = "0.3.1"
+description = "Heretic Studio desktop shell"
+authors = ["scarlel96-design"]
+license = "AGPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "heretic_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# 0.3.5 requires rustc 1.97. This host is 1.96, so keep the lock on 0.3.3.
+cargo-platform = "=0.3.3"
+getrandom = "0.2"
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
