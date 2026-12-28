@@ -318,7 +318,14 @@ def default_install_dir(
         if applications_writable:
             return Path("/Applications") / "Heretic Studio.app"
         return home / "Applications" / "Heretic Studio.app"
-    return home / ".local" / "share" / "heretic-studio"
+    # The app lives beside the setup bootstrap, not inside it.
+    return home / ".local" / "share" / "heretic-studio" / "app"
+
+
+def gui_runtime_dir(home: Path | None = None) -> Path:
+    """Private setup GUI runtime. This is not the installation destination."""
+    root = Path.home() if home is None else home
+    return root / ".local" / "share" / "heretic-studio" / "setup-gui"
 
 
 def free_bytes_at(path: Path) -> int:
@@ -330,7 +337,7 @@ def free_bytes_at(path: Path) -> int:
     return int(shutil.disk_usage(current).free)
 
 
-def run_argv(argv: list[str], runner: Runner | None = None) -> int:
+def run_argv(argv: list[str], runner: Runner | None = None, env: Mapping[str, str] | None = None) -> int:
     """Run a command. ``shell`` is never enabled, and ``argv`` must be a list."""
     if (
         not isinstance(argv, list)
@@ -346,6 +353,7 @@ def run_argv(argv: list[str], runner: Runner | None = None) -> int:
         check=False,
         capture_output=True,
         text=True,
+        env=env,
     )
     return int(completed.returncode)
 
@@ -403,6 +411,35 @@ def launch_argv(payload_dir: Path, platform_name: str) -> list[str]:
     if frozen and runtime.resolve() == Path(frozen).resolve():
         raise InstallError("Refusing to use the setup executable as Python.")
     return [str(runtime), str(script)]
+
+
+def launch_env(
+    payload_dir: Path,
+    platform_name: str,
+    base: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Put the install runtime's executable directory first on PATH.
+
+    ``heretic`` installed into that runtime is then visible to Studio.
+    """
+    runtime = venv_interpreter(payload_dir / ".venv", platform_name)
+    env = dict(os.environ if base is None else base)
+    current = env.get("PATH", "")
+    prefix = str(runtime.parent)
+    env["PATH"] = prefix if not current else prefix + os.pathsep + current
+    return env
+
+
+def studio_exec(runtime: Path, script: Path) -> str:
+    """Desktop Exec line that prepends the runtime bin directory to PATH."""
+    bindir = runtime.parent
+    for path in (bindir, runtime, script):
+        if any(char in str(path) for char in "\n\r\"'"):
+            raise InstallError("Launcher path is invalid.")
+    return (
+        "sh -c 'export PATH=\"$1:$PATH\"; exec \"$2\" \"$3\"' "
+        f'sh "{bindir}" "{runtime}" "{script}"'
+    )
 
 
 def prepare_gui_runtime(
@@ -636,9 +673,13 @@ def _write_shortcut(
     if path.exists() and path.is_dir():
         raise InstallError("Refusing to replace a directory with a shortcut.")
     if path.suffix == ".desktop":
-        command = f'"{runtime}" "{target}"'
         path.write_text(
-            _desktop_entry("Heretic Studio", command, target.parent, _brand_icon(target.parent, "heretic-studio.png")),
+            _desktop_entry(
+                "Heretic Studio",
+                studio_exec(runtime, target),
+                target.parent,
+                _brand_icon(target.parent, "heretic-studio.png"),
+            ),
             encoding="utf-8",
         )
         return
@@ -650,8 +691,9 @@ def _write_shortcut(
     if shortcut_writer is not None:
         shortcut_writer(path, target)
         return
+    launcher = _write_windows_launcher(target.parent, runtime, target)
     code = run_argv(
-        windows_shortcut_argv(path, target, runtime, _brand_icon(target.parent, "heretic-studio.ico")),
+        windows_shortcut_argv(path, launcher, icon=_brand_icon(target.parent, "heretic-studio.ico")),
         runner=runner,
     )
     if code != 0 or not path.exists():
@@ -724,6 +766,7 @@ def _arrange_macos_bundle(dest: Path) -> Path:
     launcher.write_text(
         "#!/bin/bash\n"
         'ROOT="$(cd "$(dirname "$0")/../Resources" && pwd)"\n'
+        'export PATH="$ROOT/.venv/bin:$PATH"\n'
         'exec "$ROOT/.venv/bin/python" "$ROOT/desktop.py"\n',
         encoding="utf-8",
     )
@@ -755,12 +798,52 @@ def _arrange_macos_bundle(dest: Path) -> Path:
     return resources
 
 
-def _write_windows_uninstall(dest: Path) -> None:
-    (dest / "uninstall.cmd").write_text(
+def _write_windows_launcher(payload: Path, runtime: Path, script: Path) -> Path:
+    """Start Studio with the runtime bin directory ahead of PATH."""
+    launcher = payload / "launch-studio.cmd"
+    bindir = runtime.parent
+    launcher.write_text(
         "@echo off\r\n"
-        "\"%~dp0.venv\\Scripts\\python.exe\" \"%~dp0installer\\setup_app.py\" --uninstall \"%~dp0.\"\r\n",
+        f"set \"PATH={bindir};%PATH%\"\r\n"
+        f"\"{runtime}\" \"{script}\"\r\n",
         encoding="utf-8",
     )
+    return launcher
+
+
+def _write_windows_uninstall(dest: Path) -> None:
+    """Uninstall with a Python outside the folder that is about to be deleted."""
+    (dest / "uninstall.cmd").write_text(
+        "@echo off\r\n"
+        "setlocal EnableExtensions\r\n"
+        "set \"ROOT=%~dp0\"\r\n"
+        "set \"OUTSIDE=\"\r\n"
+        "for %%N in (py.exe python.exe python3.exe) do (\r\n"
+        "  if not defined OUTSIDE (\r\n"
+        "    for /f \"delims=\" %%F in ('where %%N 2^>nul') do (\r\n"
+        "      if not defined OUTSIDE (\r\n"
+        "        echo %%~fF| findstr /I /L /C:\"%ROOT%\" >nul\r\n"
+        "        if errorlevel 1 set \"OUTSIDE=%%~fF\"\r\n"
+        "      )\r\n"
+        "    )\r\n"
+        "  )\r\n"
+        ")\r\n"
+        "if not defined OUTSIDE (\r\n"
+        "  echo A Python interpreter outside this installation is required to uninstall. 1>&2\r\n"
+        "  exit /b 1\r\n"
+        ")\r\n"
+        "\"%OUTSIDE%\" \"%ROOT%installer\\setup_app.py\" --uninstall \"%ROOT%.\"\r\n",
+        encoding="utf-8",
+    )
+
+
+def _interpreter_inside(install_dir: Path, executable: str | None = None) -> bool:
+    exe = Path(sys.executable if executable is None else executable)
+    try:
+        exe.resolve().relative_to(install_dir.resolve())
+    except ValueError:
+        return False
+    return True
 
 
 _OWNER_MARKER = ".heretic-setup-owned"
@@ -900,6 +983,25 @@ def _provision_backend(request: InstallRequest, payload_dir: Path) -> Path:
     )
     if code != 0:
         raise InstallError("Could not install backend requirements. Setup was rolled back.")
+    code = run_argv(
+        [
+            str(runtime),
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            "pywebview>=5.3,<7",
+        ],
+        runner=request.runner,
+    )
+    if code != 0:
+        raise InstallError("Could not install pywebview for Heretic Studio. Setup was rolled back.")
+    code = run_argv(
+        [str(runtime), "-c", "import fastapi, uvicorn, pydantic, httpx, cryptography, webview"],
+        runner=request.runner,
+    )
+    if code != 0:
+        raise InstallError("The Heretic Studio runtime is missing required packages. Setup was rolled back.")
     return runtime
 
 
@@ -985,7 +1087,7 @@ def perform_install(request: InstallRequest) -> InstallResult:
         raise
 
 
-def uninstall(dest: Path) -> list[str]:
+def uninstall(dest: Path, executable: str | None = None) -> list[str]:
     """Remove an install recorded by ``perform_install``. Other paths are kept."""
     manifest_path = None
     for candidate in (dest / "install-manifest.json", dest / "Contents" / "Resources" / "install-manifest.json"):
@@ -1004,6 +1106,11 @@ def uninstall(dest: Path) -> list[str]:
     if dest.resolve() != recorded.resolve():
         raise InstallError("Uninstall path does not match the manifest.")
     install_dir = recorded
+    if _interpreter_inside(install_dir, executable):
+        raise InstallError(
+            "Uninstall must use a Python interpreter outside the installation. "
+            "On Windows, run uninstall.cmd."
+        )
     roots = [Path(str(item)) for item in manifest.get("shortcut_roots", [])]
     checked: list[Path] = []
     for item in manifest.get("shortcuts", []):
@@ -1265,7 +1372,10 @@ class SetupAPI:
     def launch(self) -> dict[str, object]:
         if self._result is None:
             return {"ok": False, "error": "Heretic Studio is not installed yet."}
-        code = run_argv(launch_argv(self._result.payload_dir, self._result.platform_name))
+        code = run_argv(
+            launch_argv(self._result.payload_dir, self._result.platform_name),
+            env=launch_env(self._result.payload_dir, self._result.platform_name),
+        )
         if code != 0:
             return {"ok": False, "error": "Could not launch Heretic Studio."}
         return {"ok": True}
@@ -1341,7 +1451,7 @@ def main(argv: list[str] | None = None) -> int:
         reexec = ensure_gui_runtime(
             python_exe=resolve_python_exe(),
             runner=None,
-            venv_parent=Path.home() / ".local" / "share" / "heretic-studio",
+            venv_parent=gui_runtime_dir().parent,
         )
     except InstallError as exc:
         print(redact(str(exc)), file=sys.stderr)

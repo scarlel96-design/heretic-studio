@@ -203,12 +203,14 @@
     .pane { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
     .pane > .card { flex: 1 1 auto; }
     .welcome-split {
-      flex: 1 1 auto;
+      flex: 0 1 auto;
       display: grid;
       grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
       gap: 12px;
-      min-height: 0;
+      align-items: start;
     }
+    main.welcome-step .pane { flex: 0 1 auto; }
+    main.welcome-step .actions { margin-top: 12px; }
     .brand-panel {
       background: var(--bg-subtle);
       border: 1px solid var(--border-hairline);
@@ -220,8 +222,7 @@
       gap: 10px;
       min-width: 0;
     }
-    .welcome-card { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-    .welcome-card > .note:first-of-type { margin-top: auto; }
+    .welcome-card { display: flex; flex-direction: column; min-height: 0; }
     .brand-copy { min-width: 0; }
     .step-in { animation: slide-fade 240ms var(--t-spring) both; }
     .step-back { animation: slide-back 240ms var(--t-spring) both; }
@@ -385,7 +386,7 @@
       main { padding: 12px 14px 10px; }
       h1 { font-size: 20px; }
       .welcome-split { display: flex; flex-direction: column; }
-      .welcome-card { height: auto; flex: 1 1 auto; }
+      .welcome-card { flex: 0 1 auto; }
       .brand-panel { flex-direction: row; align-items: center; justify-content: flex-start; padding: 12px; }
       .welcome-mark, .welcome-mark svg { width: 40px; height: 40px; }
       .brand-copy { min-width: 0; }
@@ -770,6 +771,7 @@
       document.getElementById("win-close").title = state.labels.close;
     }
     function render() {
+      document.querySelector("main").classList.toggle("welcome-step", state.step === 1);
       renderNav();
       const pane = document.getElementById("pane");
       const actions = document.getElementById("actions");

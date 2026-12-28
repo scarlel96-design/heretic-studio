@@ -27,13 +27,16 @@ from installer.setup_app import (  # noqa: E402
     SetupAPI,
     _arrange_macos_bundle,
     _desktop_entry,
+    _write_windows_launcher,
     _remove_owned_dir,
     _safe_rmtree,
     assert_https_url,
     default_install_dir,
     download_verified,
     ensure_gui_runtime,
+    gui_runtime_dir,
     launch_argv,
+    launch_env,
     load_locale,
     normalize_destination,
     parse_sha256sums,
@@ -299,8 +302,12 @@ class InstallerSecurityTests(unittest.TestCase):
         )
         self.assertEqual(
             default_install_dir("linux", home=home, environ=environ),
-            home / ".local" / "share" / "heretic-studio",
+            home / ".local" / "share" / "heretic-studio" / "app",
         )
+        runtime = gui_runtime_dir(home)
+        self.assertEqual(runtime, home / ".local" / "share" / "heretic-studio" / "setup-gui")
+        self.assertNotEqual(default_install_dir("linux", home=home, environ=environ), runtime)
+        self.assertNotEqual(default_install_dir("linux", home=home, environ=environ), runtime.parent)
 
     def test_checksum_names_cannot_escape(self) -> None:
         with self.assertRaises(InstallError):
@@ -342,7 +349,10 @@ class InstallerSecurityTests(unittest.TestCase):
             text = desktop.read_text(encoding="utf-8")
             self.assertIn(".venv", text)
             self.assertIn("desktop.py", text)
+            self.assertIn("PATH", text)
             self.assertNotIn('Exec=python3 "', text)
+            self.assertTrue(any("pywebview>=5.3,<7" in part for argv in calls for part in argv))
+            self.assertTrue(any("-c" in argv and any("webview" in part for part in argv) for argv in calls))
             self.assertTrue(result.manifest and result.manifest.is_file())
 
             src_missing, dest_missing, home_missing = _tree(root / "missing")
@@ -368,6 +378,28 @@ class InstallerSecurityTests(unittest.TestCase):
                 perform_install(_request(src_fail, dest_fail, home_fail, runner=_fail_requirements))
             self.assertFalse(dest_fail.exists())
             self.assertFalse(list(dest_fail.parent.glob(".*.partial")))
+
+            src_gui, dest_gui, home_gui = _tree(root / "gui-missing")
+
+            def _fail_gui(argv: list[str]) -> int:
+                if "pywebview>=5.3,<7" in argv:
+                    return 1
+                return 0
+
+            with self.assertRaises(InstallError):
+                perform_install(_request(src_gui, dest_gui, home_gui, runner=_fail_gui))
+            self.assertFalse(dest_gui.exists())
+
+            src_import, dest_import, home_import = _tree(root / "import-missing")
+
+            def _fail_import(argv: list[str]) -> int:
+                if "-c" in argv:
+                    return 1
+                return 0
+
+            with self.assertRaises(InstallError):
+                perform_install(_request(src_import, dest_import, home_import, runner=_fail_import))
+            self.assertFalse(dest_import.exists())
 
     def test_staging_symlink_is_not_removed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -503,6 +535,7 @@ class InstallerSecurityTests(unittest.TestCase):
             launch = result.dest / "Contents" / "MacOS" / "launch"
             text = launch.read_text(encoding="utf-8")
             self.assertIn(".venv/bin/python", text)
+            self.assertIn('export PATH="$ROOT/.venv/bin:$PATH"', text)
             self.assertNotIn("exec python3 ", text)
             self.assertIn(0o755, modes)
             self.assertTrue((result.payload_dir / "desktop.py").is_file())
@@ -596,7 +629,10 @@ class InstallerSecurityTests(unittest.TestCase):
         self.assertNotIn("\\x2f\\x6b\\xff", linux)
         install = (ROOT / "installer" / "linux-install.sh").read_text(encoding="utf-8")
         self.assertIn("Icon=$DEST/installer/brand/heretic-studio.png", install)
-        self.assertIn('Exec=python3 "$DEST/desktop.py"', install)
+        self.assertIn('"$DEST/.venv/bin/python"', install)
+        self.assertIn("-r \"$DEST/backend/requirements.txt\"", install)
+        self.assertIn("pywebview>=5.3,<7", install)
+        self.assertNotIn('Exec=python3 "$DEST/desktop.py"', install)
         png = brand / "heretic-studio.png"
         entry = _desktop_entry("Heretic Studio", '"/app/.venv/bin/python" "/app/desktop.py"', Path("/app"), png)
         self.assertIn(f"Icon={png}", entry)
@@ -620,6 +656,34 @@ class InstallerSecurityTests(unittest.TestCase):
             self.assertTrue((resources / "HereticStudio.icns").is_file())
             self.assertIn("CFBundleIconFile", (dest / "Contents" / "Info.plist").read_text(encoding="utf-8"))
             self.assertIn("HereticStudio", (dest / "Contents" / "Info.plist").read_text(encoding="utf-8"))
+
+    def test_runtime_path_and_outside_uninstall(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            runtime = gui_runtime_dir(home)
+            runtime.mkdir(parents=True)
+            dest_default = default_install_dir("linux", home=home, environ={})
+            self.assertFalse(dest_default.exists())
+            payload = Path(tmp) / "payload"
+            payload.mkdir()
+            env = launch_env(payload, "linux", base={"PATH": "/usr/bin"})
+            self.assertTrue(env["PATH"].startswith(str(payload / ".venv" / "bin") + os.pathsep))
+            src, dest, install_home = _tree(Path(tmp) / "install")
+            result = perform_install(_request(src, dest, install_home, platform_name="win32"))
+            script = (result.dest / "uninstall.cmd").read_text(encoding="utf-8")
+            self.assertNotIn(".venv\\Scripts\\python.exe", script)
+            self.assertIn("OUTSIDE", script)
+            self.assertIn("--uninstall", script)
+            runtime = result.payload_dir / ".venv" / "Scripts" / "python.exe"
+            _write_windows_launcher(result.payload_dir, runtime, result.payload_dir / "desktop.py")
+            launcher = (result.payload_dir / "launch-studio.cmd").read_text(encoding="utf-8")
+            self.assertIn("PATH=", launcher)
+            self.assertIn(".venv\\Scripts", launcher)
+            self.assertIn("desktop.py", launcher)
+            inside = result.payload_dir / ".venv" / "Scripts" / "python.exe"
+            with self.assertRaises(InstallError):
+                uninstall(result.dest, executable=str(inside))
+            self.assertTrue(result.dest.is_dir())
 
 
 if __name__ == "__main__":
