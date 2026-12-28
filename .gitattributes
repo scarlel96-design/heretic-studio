@@ -1,0 +1,2 @@
+installer/*.sh text eol=lf
+.github/workflows/release-installers.yml text eol=lf

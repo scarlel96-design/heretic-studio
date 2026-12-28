@@ -1,0 +1,125 @@
+name: Release installers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller and pywebview
+        run: python -m pip install --upgrade pip "pyinstaller>=6.10,<7" "pywebview>=5.3,<7"
+
+      - name: Build standalone setup exe
+        run: pyinstaller --noconfirm --clean installer/setup_pyinstaller.spec
+
+      - name: Upload Windows setup exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/Heretic-Studio-Setup-win-x64.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require Apple silicon for the arm64 disk image
+        run: |
+          set -euo pipefail
+          arch=$(uname -m)
+          echo "runner arch: $arch"
+          test "$arch" = "arm64"
+
+      - name: Build dmg with hdiutil
+        run: bash installer/build_macos_dmg.sh
+
+      - name: Upload macOS dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-installer
+          path: dist/Heretic-Studio-mac-arm64.dmg
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build AppImage or tar.gz fallback
+        run: bash installer/build_linux_installer.sh
+
+      - name: Upload Linux installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-installer
+          path: |
+            dist/Heretic-Studio-linux-*
+            dist/install-heretic-studio.sh
+            dist/linux-format.txt
+          if-no-files-found: error
+
+  release:
+    needs: [windows, macos, linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Hash artifacts and publish the tag release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          stage="release-stage"
+          mkdir -p "$stage"
+          find release-artifacts -type f ! -name linux-format.txt -exec cp {} "$stage/" \;
+          linux_format="unknown"
+          format_file=$(find release-artifacts -name linux-format.txt -print -quit || true)
+          if [ -n "$format_file" ]; then
+            linux_format=$(tr -d '\r' < "$format_file")
+          fi
+          sha256sum "$stage"/* > "$stage/../SHA256SUMS.txt"
+          mv "$stage/../SHA256SUMS.txt" "$stage/SHA256SUMS.txt"
+          notes="release-notes.md"
+          cp RELEASE_NOTES.md "$notes"
+          {
+            echo ""
+            echo "## Installer files"
+            echo ""
+            echo "These builds are unsigned."
+            echo ""
+            echo "- Windows SmartScreen may warn on \`Heretic-Studio-Setup-win-x64.exe\`. Choose More info, then Run anyway."
+            echo "- macOS Gatekeeper may block \`Heretic-Studio-mac-arm64.dmg\`. Open it from the context menu, or allow it in System Settings, Privacy & Security."
+            if [ "$linux_format" = "appimage" ]; then
+              echo "- Linux package: \`Heretic-Studio-linux-x86_64.AppImage\`. Mark it executable before launch."
+            elif [ "$linux_format" = "tar.gz" ]; then
+              echo "- Linux package: \`Heretic-Studio-linux-x86_64.tar.gz\` and \`install-heretic-studio.sh\`. AppImage packaging was unavailable on the builder, so the archive and install script are the release format."
+            else
+              echo "- Linux package format: ${linux_format}."
+            fi
+          } >> "$notes"
+          files=("$stage"/*)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" --clobber "${files[@]}"
+          else
+            gh release create "$tag" --title "Heretic Studio $tag" --notes-file "$notes" "${files[@]}"
+          fi

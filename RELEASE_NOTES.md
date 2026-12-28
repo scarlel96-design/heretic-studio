@@ -1,3 +1,20 @@
+# Heretic Studio v0.3.2-setup
+
+## Animated setup
+- Offline five-step setup UI (`installer/setup_ui.html`) and pywebview bridge (`installer/setup_app.py`).
+- Release artifacts: `Heretic-Studio-Setup-win-x64.exe` (PyInstaller, no Inno Setup), `Heretic-Studio-mac-arm64.dmg` (`.app` + `hdiutil`), and `Heretic-Studio-linux-x86_64.AppImage` when AppImage tooling succeeds. If the Linux builder cannot produce an AppImage, the release contains `Heretic-Studio-linux-x86_64.tar.gz` and `install-heretic-studio.sh` instead, and that archive is the format for the tag.
+- `heretic-llm` remains an optional external CLI. p-e-w/heretic core source is not vendored. License: **AGPL-3.0-or-later**.
+
+## Unsigned builds
+These installers are not code-signed.
+
+- **Windows SmartScreen** may warn that `Heretic-Studio-Setup-win-x64.exe` is unrecognized. Choose **More info**, then **Run anyway**.
+- **macOS Gatekeeper** may block `Heretic-Studio-mac-arm64.dmg` and the setup app. Open the app from the context menu, or allow it in **System Settings → Privacy & Security**.
+- On Linux, mark an AppImage executable (`chmod +x`) before launching it.
+
+## Checksums
+Verify every installer file against `SHA256SUMS.txt` attached to this release. A mismatch means the download must not be installed.
+
 # Heretic Studio v0.3.1
 
 ## Highlights

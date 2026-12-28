@@ -92,6 +92,22 @@ chmod +x run_desktop.sh && ./run_desktop.sh
 pip install -U heretic-llm
 ```
 
+### Animated setup
+
+`installer/setup_ui.html` is an offline five-step setup (no CDN). Launch it with:
+
+```bash
+python installer/setup_app.py
+```
+
+Default locations are `%LOCALAPPDATA%\Programs\HereticStudio` on Windows, `/Applications/Heretic Studio.app` or `~/Applications/Heretic Studio.app` on macOS, and `~/.local/share/heretic-studio` on Linux. `heretic-llm` stays an optional external program from [p-e-w/heretic](https://github.com/p-e-w/heretic) and is not vendored.
+
+Release builds are **unsigned**:
+
+- **Windows SmartScreen** may warn on `Heretic-Studio-Setup-win-x64.exe`. Choose **More info**, then **Run anyway**.
+- **macOS Gatekeeper** may block `Heretic-Studio-mac-arm64.dmg`. Open it from the context menu, or allow it in **System Settings → Privacy & Security**.
+- Linux ships `Heretic-Studio-linux-x86_64.AppImage` when the builder can produce one. If a release instead contains `Heretic-Studio-linux-x86_64.tar.gz` and `install-heretic-studio.sh`, that archive is the format for that tag.
+
 ### Standalone Preview Mode
 
 Opening `heretic_studio.html` directly in a modern browser activates **Standalone Preview Mode** immediately—no GPU or `heretic-llm` installation is required to explore controls, curated starter models, themes, and TOML generation.
@@ -139,8 +155,8 @@ Heretic Studio tracks upstream [p-e-w/heretic](https://github.com/p-e-w/heretic)
 ### Running Tests Locally
 
 ```bash
-python3 -m py_compile desktop.py backend/*.py
-python3 -m unittest backend/test_backend.py -v
+python3 -m py_compile desktop.py backend/*.py installer/setup_app.py installer/test_installer.py
+python3 -m unittest backend/test_backend.py installer/test_installer.py -v
 ```
 
 ---
@@ -174,6 +190,7 @@ python3 -m unittest backend/test_backend.py -v
 1. **저장소 복제**: `git clone https://github.com/scarlel96-design/heretic-studio.git && cd heretic-studio`
 2. **실행**: Windows는 `.\run_desktop.bat`, macOS/Linux는 `chmod +x run_desktop.sh && ./run_desktop.sh` 실행 (`.venv` 자동 생성 및 의존성 설치 확인)
 3. **실제 GPU 실행 시 CLI 별도 설치**: `pip install -U heretic-llm` (GPU가 없어도 `heretic_studio.html`을 브라우저로 열어 스탠드얼론 프리뷰를 바로 확인할 수 있습니다.)
+4. **설치 마법사**: `python installer/setup_app.py`. 릴리스 실행 파일은 서명되어 있지 않으므로 Windows SmartScreen과 macOS Gatekeeper가 확인을 요청할 수 있습니다.
 
 ### 안내 및 기여 참여
 - `backend/test_backend.py` 단위/보안/i18n 테스트(21/21, 8개 로케일 동적 검증)와 Headless Chromium 반응형 레이아웃 검증(24조합, 가로 오버플로우 0건)은 통과했으나, **실제 GPU `heretic` 실행과 네이티브 OS `pywebview`·`keyring` 동작은 커뮤니티 검증이 필요합니다.**

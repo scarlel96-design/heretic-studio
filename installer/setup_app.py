@@ -1,0 +1,1040 @@
+"""Animated cross-platform setup for Heretic Studio.
+
+AGPL-3.0-or-later. This installer does not vendor p-e-w/heretic core source.
+``heretic-llm`` is an optional external CLI: https://github.com/p-e-w/heretic
+
+Processes are started with ``shell=False`` and an argv list. Install paths and
+payload paths are confined with ``Path.resolve()``. Release bytes are accepted
+only over HTTPS and only when they match ``SHA256SUMS.txt``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Mapping
+from urllib.parse import urlparse
+
+VERSION = "0.3.2"
+UPSTREAM_HERETIC = "https://github.com/p-e-w/heretic"
+LOCALE_CODES = ("en", "ko-KR", "ja", "zh-CN", "de", "es", "fr", "pt-BR")
+PAYLOAD_ENTRIES = (
+    "heretic_studio.html",
+    "desktop.py",
+    "LICENSE",
+    "README.md",
+    "RELEASE_NOTES.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "run_desktop.bat",
+    "run_desktop.sh",
+    "build_pyinstaller.spec",
+    "backend",
+    "locales",
+    "installer/setup_ui.html",
+    "installer/setup_app.py",
+    "installer/linux-install.sh",
+)
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"hf_[A-Za-z0-9]{10,}"), "hf_[REDACTED]"),
+    (re.compile(r"ghp_[A-Za-z0-9]{20,}"), "ghp_[REDACTED]"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), "github_pat_[REDACTED]"),
+    (re.compile(r"(?i)(authorization\s*:\s*bearer\s+)[^\s,;]+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*"), r"\1[REDACTED]"),
+)
+_SUM_LINE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(\S.*?)\s*$")
+_FETCH_CAP = 512 * 1024 * 1024
+Runner = Callable[[list[str]], int]
+ShortcutWriter = Callable[[Path, Path], None]
+
+
+class InstallError(Exception):
+    """Recoverable setup failure. The message is safe to show in the UI."""
+
+
+class PathEscapeError(InstallError):
+    """A path resolved outside the directory it was allowed to use."""
+
+
+class InstallCancelled(InstallError):
+    """The operator cancelled the setup. Temporary files were removed."""
+
+
+class CancelToken:
+    def __init__(self) -> None:
+        self._flag = False
+        self._lock = threading.Lock()
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._flag = True
+
+    def checkpoint(self) -> None:
+        with self._lock:
+            cancelled = self._flag
+        if cancelled:
+            raise InstallCancelled("Installation cancelled. Temporary files were removed.")
+
+
+@dataclass
+class InstallRequest:
+    source_root: Path
+    dest: Path
+    files: list[str]
+    required_bytes: int
+    free_bytes: int | None = None
+    platform_name: str = "linux"
+    home: Path | None = None
+    environ: Mapping[str, str] | None = None
+    desktop: bool = False
+    start_menu: bool = False
+    app_launcher: bool = False
+    install_heretic_llm: bool = False
+    accept_license: bool = False
+    cancel: CancelToken | None = None
+    runner: Runner | None = None
+    shortcut_writer: ShortcutWriter | None = None
+    python_exe: str = sys.executable
+    python_version: tuple[int, int] = (sys.version_info[0], sys.version_info[1])
+    sums_text: str | None = None
+    allowed_root: Path | None = None
+    applications_writable: bool = False
+    on_progress: Callable[[str, int, str], None] | None = None
+
+
+@dataclass
+class InstallResult:
+    dest: Path
+    payload_dir: Path
+    shortcuts: list[Path] = field(default_factory=list)
+    manifest: Path | None = None
+
+
+def redact(text: str) -> str:
+    """Mask token-shaped substrings before they reach a log or an error."""
+    if not text:
+        return text
+    sanitized = text
+    for pattern, replacement in _SECRET_PATTERNS:
+        sanitized = pattern.sub(replacement, sanitized)
+    return sanitized
+
+
+def resolve_inside(base_dir: Path, candidate: str | Path, *, follow_symlinks: bool = True) -> Path:
+    """Resolve ``candidate`` and refuse anything outside ``base_dir``.
+
+    ``follow_symlinks=False`` keeps the final path entry in place so a shortcut
+    symlink can be removed without treating its target as the path to delete.
+    """
+    base_resolved = base_dir.resolve()
+    target = Path(candidate)
+    if target.is_absolute():
+        parent = target.parent
+        name = target.name
+    else:
+        parent = base_resolved / target.parent
+        name = target.name
+    if follow_symlinks:
+        resolved = (parent / name).resolve()
+    else:
+        resolved = parent.resolve() / name
+    if not resolved.is_relative_to(base_resolved):
+        raise PathEscapeError("Path escapes the allowed directory.")
+    return resolved
+
+
+def normalize_destination(raw: str, *, allowed_root: Path | None = None) -> Path:
+    """Resolve a user install path and refuse ``..`` or symlink escapes."""
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
+        raise InstallError("Install path is empty or invalid.")
+    path = Path(raw.strip())
+    if any(part == ".." for part in path.parts):
+        raise PathEscapeError("Install path cannot contain '..'.")
+    if not path.is_absolute():
+        raise InstallError("Install path must be absolute.")
+    current = Path(path.parts[0])
+    for part in path.parts[1:]:
+        current = current / part
+        if current.exists() and current.is_symlink():
+            raise PathEscapeError("Install path cannot pass through a symlink.")
+    resolved = path.resolve()
+    if allowed_root is not None:
+        return resolve_inside(allowed_root, resolved)
+    return resolved
+
+
+def verify_sha256_digest(data: bytes, expected_hex: str) -> bool:
+    """Constant-time SHA-256 check. Same rule as ``backend.security``."""
+    cleaned = expected_hex.strip().lower()
+    if len(cleaned) != 64 or any(char not in "0123456789abcdef" for char in cleaned):
+        return False
+    actual = hashlib.sha256(data).hexdigest().lower()
+    return secrets.compare_digest(actual, cleaned)
+
+
+def parse_sha256sums(text: str) -> dict[str, str]:
+    """Parse GNU ``SHA256SUMS.txt`` lines. Names that climb out are rejected."""
+    found: dict[str, str] = {}
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = _SUM_LINE.match(line)
+        if not match:
+            raise InstallError(f"Malformed SHA256SUMS.txt at line {lineno}.")
+        name = match.group(2).strip()
+        parts = Path(name).parts
+        if (
+            not name
+            or "\\" in name
+            or name.startswith("/")
+            or ":" in name
+            or any(part == ".." for part in parts)
+        ):
+            raise InstallError(f"Refusing unsafe checksum name at line {lineno}.")
+        found[name] = match.group(1).lower()
+    if not found:
+        raise InstallError("SHA256SUMS.txt is empty.")
+    return found
+
+
+def assert_https_url(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise InstallError("Release assets must be fetched over HTTPS.")
+    return url
+
+
+def urllib_fetch(url: str, timeout: float = 60) -> bytes:
+    """Download one HTTPS URL. Redirects are refused so the scheme cannot change."""
+    assert_https_url(url)
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+            raise InstallError("Redirects are not followed for release downloads.")
+
+    opener = urllib.request.build_opener(_NoRedirect)
+    request = urllib.request.Request(url, headers={"User-Agent": f"HereticStudioSetup/{VERSION}"})
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            assert_https_url(response.geturl())
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                block = response.read(1024 * 1024)
+                if not block:
+                    break
+                total += len(block)
+                if total > _FETCH_CAP:
+                    raise InstallError("Release asset is larger than 512 MiB.")
+                chunks.append(block)
+    except InstallError:
+        raise
+    except Exception as exc:
+        raise InstallError("Could not download the release asset.") from exc
+    return b"".join(chunks)
+
+
+def download_verified(
+    *,
+    url: str,
+    dest: Path,
+    member_name: str,
+    sums_text: str,
+    fetch: Callable[[str], bytes] | None = None,
+) -> Path:
+    """Save ``url`` to ``dest`` only when its SHA-256 matches ``sums_text``.
+
+    On a mismatch or a write error the partial file is deleted and nothing is
+    published at ``dest``.
+    """
+    assert_https_url(url)
+    if any(part == ".." for part in Path(member_name).parts):
+        raise PathEscapeError("Checksum member escapes the download directory.")
+    partial = dest.with_name(dest.name + ".partial")
+    published = False
+    try:
+        data = fetch(url) if fetch is not None else urllib_fetch(url)
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_bytes(data)
+        sums = parse_sha256sums(sums_text)
+        expected = sums.get(member_name)
+        if expected is None or not verify_sha256_digest(data, expected):
+            raise InstallError(
+                f"SHA-256 mismatch for {member_name}. Download aborted and rolled back."
+            )
+        os.replace(partial, dest)
+        published = True
+        return dest
+    except Exception:
+        if partial.exists() and not published:
+            try:
+                partial.unlink()
+            except OSError:
+                pass
+        raise
+
+
+def load_locale(locales_dir: Path, code: str) -> dict:
+    """Read one allowlisted ``locales/*.json`` file. Other names are rejected."""
+    if code not in LOCALE_CODES:
+        raise InstallError("Unsupported locale.")
+    path = resolve_inside(locales_dir, f"{code}.json")
+    if path.parent.resolve() != locales_dir.resolve() or path.suffix != ".json":
+        raise PathEscapeError("Locale path escapes the locales directory.")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise InstallError(f"Could not read locale {code}.") from exc
+
+
+def default_install_dir(
+    platform_name: str,
+    *,
+    home: Path,
+    environ: Mapping[str, str],
+    applications_writable: bool = False,
+) -> Path:
+    if platform_name == "win32":
+        local = environ.get("LOCALAPPDATA") or str(home / "AppData" / "Local")
+        return Path(local) / "Programs" / "HereticStudio"
+    if platform_name == "darwin":
+        if applications_writable:
+            return Path("/Applications") / "Heretic Studio.app"
+        return home / "Applications" / "Heretic Studio.app"
+    return home / ".local" / "share" / "heretic-studio"
+
+
+def free_bytes_at(path: Path) -> int:
+    current = path
+    while not current.exists():
+        if current.parent == current:
+            break
+        current = current.parent
+    return int(shutil.disk_usage(current).free)
+
+
+def run_argv(argv: list[str], runner: Runner | None = None) -> int:
+    """Run a command. ``shell`` is never enabled, and ``argv`` must be a list."""
+    if (
+        not isinstance(argv, list)
+        or not argv
+        or not all(isinstance(item, str) and item and "\x00" not in item for item in argv)
+    ):
+        raise InstallError("Commands must be a non-empty argv list.")
+    if runner is not None:
+        return int(runner(list(argv)))
+    completed = subprocess.run(
+        list(argv),
+        shell=False,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return int(completed.returncode)
+
+
+def heretic_llm_argv(python_exe: str) -> list[str]:
+    if not python_exe or any(char in python_exe for char in "\x00\n\r"):
+        raise InstallError("Python executable path is invalid.")
+    return [python_exe, "-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "heretic-llm"]
+
+
+def windows_shortcut_argv(lnk: Path, target: Path) -> list[str]:
+    for path in (lnk, target):
+        if any(char in str(path) for char in ("'", "\n", "\r", '"')):
+            raise InstallError("Shortcut path contains unsupported characters.")
+    script = (
+        "$ws = New-Object -ComObject WScript.Shell; "
+        f"$s = $ws.CreateShortcut('{lnk}'); "
+        f"$s.TargetPath = '{target}'; "
+        f"$s.WorkingDirectory = '{target.parent}'; "
+        "$s.Save()"
+    )
+    return [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        script,
+    ]
+
+
+def launch_argv(payload_dir: Path, python_exe: str) -> list[str]:
+    script = resolve_inside(payload_dir, "desktop.py")
+    return [python_exe, str(script)]
+
+
+def reveal_argv(path: Path, platform_name: str) -> list[str]:
+    target = str(path.resolve())
+    if any(char in target for char in "\x00\n\r"):
+        raise InstallError("Path is invalid.")
+    if platform_name == "win32":
+        return ["explorer.exe", target]
+    if platform_name == "darwin":
+        return ["open", target]
+    return ["xdg-open", target]
+
+
+def _checkpoint(token: CancelToken | None) -> None:
+    if token is not None:
+        token.checkpoint()
+
+
+def _progress(request: InstallRequest, phase: str, pct: int, line: str) -> None:
+    if request.on_progress is not None:
+        request.on_progress(phase, pct, line)
+
+
+def _iter_payload(source_root: Path, entries: list[str]) -> list[Path]:
+    root = source_root.resolve()
+    relatives: list[Path] = []
+    for entry in entries:
+        src = resolve_inside(root, entry)
+        if src.is_file():
+            relatives.append(src.relative_to(root))
+            continue
+        if not src.is_dir():
+            raise InstallError(f"Missing payload file: {entry}")
+        for dirpath, dirnames, filenames in os.walk(src):
+            dirnames[:] = [name for name in dirnames if name not in {"__pycache__", ".git"}]
+            for name in filenames:
+                if name.endswith(".pyc"):
+                    continue
+                file_path = Path(dirpath) / name
+                safe = resolve_inside(root, file_path.relative_to(root))
+                relatives.append(safe.relative_to(root))
+    return relatives
+
+
+def _copy_payload(source_root: Path, staging: Path, relatives: list[Path], token: CancelToken | None) -> None:
+    root = source_root.resolve()
+    stage = staging.resolve()
+    for relative in relatives:
+        _checkpoint(token)
+        src = resolve_inside(root, relative)
+        dest = resolve_inside(stage, relative)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest = resolve_inside(stage, relative)
+        shutil.copyfile(src, dest)
+
+
+def _verify_tree(staging: Path, relatives: list[Path], sums_text: str) -> None:
+    sums = parse_sha256sums(sums_text)
+    stage = staging.resolve()
+    for relative in relatives:
+        key = relative.as_posix()
+        expected = sums.get(key)
+        data = resolve_inside(stage, relative).read_bytes()
+        if expected is None or not verify_sha256_digest(data, expected):
+            raise InstallError(f"SHA-256 mismatch for {key}. Install aborted and rolled back.")
+
+
+def _shortcut_roots(platform_name: str, home: Path, environ: Mapping[str, str]) -> dict[str, Path]:
+    desktop = Path(environ["HERETIC_DESKTOP"]) if environ.get("HERETIC_DESKTOP") else home / "Desktop"
+    if platform_name == "win32":
+        appdata = Path(environ["APPDATA"]) if environ.get("APPDATA") else home / "AppData" / "Roaming"
+        start = appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        launcher = start
+    elif platform_name == "darwin":
+        start = home / "Applications"
+        launcher = home / "Applications"
+    else:
+        data_home = Path(environ["XDG_DATA_HOME"]) if environ.get("XDG_DATA_HOME") else home / ".local" / "share"
+        start = data_home / "applications"
+        launcher = data_home / "applications"
+    return {"desktop": desktop, "start_menu": start, "app_launcher": launcher}
+
+
+def _desktop_entry(name: str, exec_arg: str, workdir: Path) -> str:
+    if any(char in exec_arg for char in "\n\r"):
+        raise InstallError("Launcher path is invalid.")
+    return (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        f"Name={name}\n"
+        f"Exec={exec_arg}\n"
+        f"Path={workdir}\n"
+        "Terminal=false\n"
+        "Categories=Development;\n"
+    )
+
+
+def _write_shortcut(
+    path: Path,
+    target: Path,
+    *,
+    platform_name: str,
+    runner: Runner | None,
+    shortcut_writer: ShortcutWriter | None,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.suffix == ".desktop":
+        command = f'python3 "{target}"' if target.name == "desktop.py" else f'"{target}"'
+        path.write_text(_desktop_entry("Heretic Studio", command, target.parent), encoding="utf-8")
+        return
+    if platform_name == "darwin":
+        if path.exists() or path.is_symlink():
+            path.unlink()
+        path.symlink_to(target)
+        return
+    if shortcut_writer is not None:
+        shortcut_writer(path, target)
+        return
+    code = run_argv(windows_shortcut_argv(path, target), runner=runner)
+    if code != 0 or not path.exists():
+        raise InstallError("Could not create the Windows shortcut.")
+
+
+def apply_shortcuts(request: InstallRequest, payload_dir: Path, dest: Path) -> tuple[list[Path], list[Path]]:
+    home = request.home or Path.home()
+    environ = request.environ or {}
+    roots = _shortcut_roots(request.platform_name, home, environ)
+    target = resolve_inside(payload_dir, "desktop.py")
+    created: list[Path] = []
+    plans: list[tuple[str, Path]] = []
+    if request.desktop:
+        filename = "Heretic Studio.lnk" if request.platform_name == "win32" else "heretic-studio.desktop"
+        if request.platform_name == "darwin":
+            filename = "Heretic Studio"
+        plans.append(("desktop", roots["desktop"] / filename))
+    if request.start_menu and request.platform_name == "win32":
+        plans.append(("start_menu", roots["start_menu"] / "Heretic Studio.lnk"))
+    if request.app_launcher:
+        if request.platform_name == "win32":
+            plans.append(("app_launcher", roots["app_launcher"] / "Heretic Studio Launcher.lnk"))
+        elif request.platform_name == "darwin":
+            if dest.resolve() != (home / "Applications" / "Heretic Studio.app").resolve():
+                plans.append(("app_launcher", roots["app_launcher"] / "Heretic Studio.app"))
+        else:
+            plans.append(("app_launcher", roots["app_launcher"] / "heretic-studio.desktop"))
+    for kind, path in plans:
+        safe = resolve_inside(roots[kind], path)
+        link_target = dest if request.platform_name == "darwin" else target
+        _write_shortcut(
+            safe,
+            link_target,
+            platform_name=request.platform_name,
+            runner=request.runner,
+            shortcut_writer=request.shortcut_writer,
+        )
+        created.append(safe)
+    return created, [roots[name] for name in ("desktop", "start_menu", "app_launcher")]
+
+
+def _arrange_macos_bundle(dest: Path) -> Path:
+    """Move a staged payload into a ``.app`` bundle and return the resource dir."""
+    resources = dest / "Contents" / "Resources"
+    macos = dest / "Contents" / "MacOS"
+    resources.mkdir(parents=True, exist_ok=True)
+    macos.mkdir(parents=True, exist_ok=True)
+    for child in list(dest.iterdir()):
+        if child.name == "Contents":
+            continue
+        target = resolve_inside(resources, child.name)
+        if target.exists():
+            raise InstallError("macOS bundle layout collided with an existing file.")
+        child.rename(target)
+    launcher = macos / "launch"
+    launcher.write_text(
+        "#!/bin/bash\n"
+        'ROOT="$(cd "$(dirname "$0")/../Resources" && pwd)"\n'
+        'exec python3 "$ROOT/desktop.py"\n',
+        encoding="utf-8",
+    )
+    plist = dest / "Contents" / "Info.plist"
+    plist.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        "<plist version=\"1.0\"><dict>\n"
+        "<key>CFBundleName</key><string>Heretic Studio</string>\n"
+        "<key>CFBundleDisplayName</key><string>Heretic Studio</string>\n"
+        "<key>CFBundleIdentifier</key><string>design.scarlel96.heretic-studio</string>\n"
+        "<key>CFBundleVersion</key><string>0.3.2</string>\n"
+        "<key>CFBundleShortVersionString</key><string>0.3.2</string>\n"
+        "<key>CFBundleExecutable</key><string>launch</string>\n"
+        "<key>CFBundlePackageType</key><string>APPL</string>\n"
+        "<key>LSMinimumSystemVersion</key><string>11.0</string>\n"
+        "<key>NSHighResolutionCapable</key><true/>\n"
+        "</dict></plist>\n",
+        encoding="utf-8",
+    )
+    return resources
+
+
+def _write_windows_uninstall(dest: Path) -> None:
+    (dest / "uninstall.cmd").write_text(
+        "@echo off\r\n"
+        "python \"%~dp0installer\\setup_app.py\" --uninstall \"%~dp0.\"\r\n",
+        encoding="utf-8",
+    )
+
+
+def _safe_rmtree(path: Path) -> None:
+    resolved = path.resolve()
+    if resolved.parent == resolved:
+        raise InstallError("Refusing to delete a filesystem root.")
+    if not resolved.exists():
+        return
+    shutil.rmtree(resolved)
+
+
+def _rollback(staging: Path | None, dest: Path | None, shortcuts: list[Path], committed: bool) -> None:
+    if staging is not None and staging.exists():
+        shutil.rmtree(staging, ignore_errors=True)
+    for shortcut in shortcuts:
+        try:
+            if shortcut.is_symlink() or shortcut.is_file():
+                shortcut.unlink()
+        except OSError:
+            pass
+    if committed and dest is not None and dest.exists():
+        shutil.rmtree(dest, ignore_errors=True)
+
+
+def perform_install(request: InstallRequest) -> InstallResult:
+    """Copy a confined payload, verify it, then publish shortcuts.
+
+    Any failure deletes the staging directory and, if the folder was already
+    published, removes that folder and the shortcuts this run created.
+    """
+    if not request.accept_license:
+        raise InstallError("AGPL-3.0-or-later must be accepted before install.")
+    if request.python_version < (3, 10):
+        raise InstallError("Python 3.10 or newer is required.")
+    dest = normalize_destination(str(request.dest), allowed_root=request.allowed_root)
+    if dest.exists():
+        raise InstallError("The install folder already exists. Choose another path or uninstall first.")
+    free = request.free_bytes if request.free_bytes is not None else free_bytes_at(dest)
+    if free < request.required_bytes:
+        raise InstallError(
+            f"Not enough disk space. Need {request.required_bytes} bytes, {free} bytes free."
+        )
+    _progress(request, "dependencies", 8, "Python 3.10+ and free disk space are sufficient.")
+    staging = dest.parent / f"{dest.name}.partial"
+    committed = False
+    shortcuts: list[Path] = []
+    try:
+        _checkpoint(request.cancel)
+        if staging.exists():
+            _safe_rmtree(staging)
+        staging.mkdir(parents=True)
+        relatives = _iter_payload(request.source_root, request.files)
+        _progress(request, "copy", 35, "Copying Heretic Studio files.")
+        _copy_payload(request.source_root, staging, relatives, request.cancel)
+        _checkpoint(request.cancel)
+        _progress(request, "verify", 68, "Checking SHA-256 digests.")
+        if request.sums_text is not None:
+            _verify_tree(staging, relatives, request.sums_text)
+        _checkpoint(request.cancel)
+        staging.rename(dest)
+        committed = True
+        payload_dir = dest
+        if request.platform_name == "darwin" and dest.name.endswith(".app"):
+            payload_dir = _arrange_macos_bundle(dest)
+        if request.platform_name == "win32":
+            _write_windows_uninstall(dest)
+        _progress(request, "shortcuts", 84, "Creating shortcuts.")
+        shortcuts, roots = apply_shortcuts(request, payload_dir, dest)
+        if request.install_heretic_llm:
+            _checkpoint(request.cancel)
+            code = run_argv(heretic_llm_argv(request.python_exe), runner=request.runner)
+            if code != 0:
+                raise InstallError("Optional heretic-llm install failed. Setup was rolled back.")
+        manifest_path = payload_dir / "install-manifest.json"
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "version": VERSION,
+                    "install_dir": str(dest.resolve()),
+                    "payload_dir": str(payload_dir.resolve()),
+                    "shortcuts": [str(path) for path in shortcuts],
+                    "shortcut_roots": [str(root) for root in roots],
+                    "license": "AGPL-3.0-or-later",
+                    "upstream": UPSTREAM_HERETIC,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return InstallResult(dest=dest, payload_dir=payload_dir, shortcuts=shortcuts, manifest=manifest_path)
+    except Exception:
+        _rollback(None if committed else staging, dest, shortcuts, committed)
+        raise
+
+
+def uninstall(dest: Path) -> list[str]:
+    """Remove an install recorded by ``perform_install``. Other paths are kept."""
+    manifest_path = None
+    for candidate in (dest / "install-manifest.json", dest / "Contents" / "Resources" / "install-manifest.json"):
+        if candidate.is_file():
+            manifest_path = candidate
+            break
+    if manifest_path is None:
+        raise InstallError("Nothing to uninstall. The install manifest was not found.")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise InstallError("The install manifest is unreadable.") from exc
+    install_dir = Path(str(manifest.get("install_dir", ""))).resolve()
+    if dest.resolve() != install_dir:
+        raise InstallError("Uninstall path does not match the manifest.")
+    roots = [Path(str(item)) for item in manifest.get("shortcut_roots", [])]
+    checked: list[Path] = []
+    for item in manifest.get("shortcuts", []):
+        shortcut = Path(str(item))
+        allowed = False
+        for root in roots:
+            try:
+                checked_path = resolve_inside(root, shortcut, follow_symlinks=False)
+            except PathEscapeError:
+                continue
+            allowed = True
+            checked.append(checked_path)
+            break
+        if not allowed:
+            raise PathEscapeError("Refusing to delete a shortcut outside its recorded directory.")
+    removed: list[str] = []
+    for shortcut in checked:
+        if shortcut.exists() and shortcut.is_dir() and not shortcut.is_symlink():
+            raise InstallError("Refusing to delete a directory listed as a shortcut.")
+        if shortcut.is_symlink() or shortcut.exists():
+            shortcut.unlink()
+            removed.append(str(shortcut))
+    _safe_rmtree(install_dir)
+    removed.append(str(install_dir))
+    return removed
+
+
+def collect_diagnostics(
+    *,
+    platform_name: str,
+    machine: str,
+    system: str,
+    python_version: tuple[int, int],
+    free_bytes: int,
+    gpu: Mapping[str, object],
+) -> dict[str, object]:
+    version_text = f"{python_version[0]}.{python_version[1]}"
+    return {
+        "os": system,
+        "platform": platform_name,
+        "arch": machine,
+        "python": version_text,
+        "python_ok": python_version >= (3, 10),
+        "disk_free_bytes": int(free_bytes),
+        "gpu_name": str(gpu.get("name") or "Unavailable"),
+        "vram_mb": gpu.get("vram_mb"),
+        "cuda": bool(gpu.get("cuda")),
+        "mps": bool(gpu.get("mps")),
+    }
+
+
+def probe_gpu(runner: Callable[[list[str]], str] | None = None) -> dict[str, object]:
+    """Best-effort local GPU probe. Failures stay inside the returned dict."""
+    info: dict[str, object] = {
+        "name": "Unavailable",
+        "vram_mb": None,
+        "cuda": False,
+        "mps": sys.platform == "darwin" and (os.uname().machine.lower() if hasattr(os, "uname") else "") in {"arm64", "aarch64"},
+        "source": "none",
+    }
+    if info["mps"]:
+        info["name"] = "Apple Silicon"
+        info["source"] = "platform"
+    argv = ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"]
+    try:
+        if runner is not None:
+            output = runner(argv)
+        else:
+            completed = subprocess.run(
+                argv,
+                shell=False,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=4,
+            )
+            output = completed.stdout if completed.returncode == 0 else ""
+        line = (output or "").strip().splitlines()
+        if line and line[0].strip():
+            parts = [part.strip() for part in line[0].split(",")]
+            info["name"] = parts[0]
+            info["cuda"] = True
+            info["source"] = "nvidia-smi"
+            if len(parts) > 1:
+                digits = "".join(char for char in parts[1] if char.isdigit())
+                if digits:
+                    info["vram_mb"] = int(digits)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return info
+    return info
+
+
+def bundle_root() -> Path:
+    frozen = getattr(sys, "frozen", False)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if frozen and meipass:
+        return Path(meipass)
+    return Path(__file__).resolve().parent.parent
+
+
+def payload_bytes(source_root: Path, entries: list[str]) -> int:
+    total = 0
+    for relative in _iter_payload(source_root, entries):
+        total += resolve_inside(source_root, relative).stat().st_size
+    return total + (32 * 1024 * 1024)
+
+
+class SetupAPI:
+    """pywebview bridge. Methods are the only surface the page can call."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._status: dict[str, object] = {
+            "running": False,
+            "progress": 0,
+            "phase": "idle",
+            "log": [],
+            "error": "",
+            "done": False,
+            "cancelled": False,
+            "dest": "",
+        }
+        self._cancel = CancelToken()
+        self._thread: threading.Thread | None = None
+        self._window = None
+        self._maximized = False
+        self._result: InstallResult | None = None
+
+    def attach(self, window: object) -> None:
+        self._window = window
+
+    def _log(self, line: str) -> None:
+        safe = redact(line)
+        with self._lock:
+            logs = list(self._status["log"])
+            logs.append(safe)
+            self._status["log"] = logs[-200:]
+
+    def _set(self, **values: object) -> None:
+        with self._lock:
+            self._status.update(values)
+
+    def diagnostics(self) -> dict[str, object]:
+        import platform
+
+        machine = platform.machine()
+        gpu = probe_gpu()
+        if sys.platform == "darwin" and machine.lower() in {"arm64", "aarch64"}:
+            gpu["mps"] = True
+        return collect_diagnostics(
+            platform_name=sys.platform,
+            machine=machine,
+            system=platform.system(),
+            python_version=(sys.version_info[0], sys.version_info[1]),
+            free_bytes=free_bytes_at(Path.home()),
+            gpu=gpu,
+        )
+
+    def defaults(self) -> dict[str, object]:
+        home = Path.home()
+        writable = sys.platform == "darwin" and os.access(Path("/Applications"), os.W_OK)
+        dest = default_install_dir(
+            sys.platform,
+            home=home,
+            environ=os.environ,
+            applications_writable=writable,
+        )
+        return {
+            "dest": str(dest),
+            "platform": sys.platform,
+            "version": VERSION,
+            "license": "AGPL-3.0-or-later",
+            "upstream": UPSTREAM_HERETIC,
+        }
+
+    def locale_json(self, code: str) -> dict:
+        try:
+            return load_locale(bundle_root() / "locales", str(code))
+        except InstallError as exc:
+            return {"error": str(exc)}
+
+    def poll(self) -> dict[str, object]:
+        with self._lock:
+            status = dict(self._status)
+            status["log"] = list(self._status["log"])
+            return status
+
+    def cancel(self) -> dict[str, bool]:
+        self._cancel.cancel()
+        self._log("Cancel requested.")
+        return {"ok": True}
+
+    def begin_install(self, options: object) -> dict[str, object]:
+        if self._thread is not None and self._thread.is_alive():
+            return {"ok": False, "error": "Install already running."}
+        raw = options if isinstance(options, dict) else {}
+        if not _as_bool(raw.get("accept_license")):
+            return {"ok": False, "error": "AGPL-3.0-or-later must be accepted before install."}
+        try:
+            dest = normalize_destination(str(raw.get("dest") or ""))
+        except InstallError as exc:
+            return {"ok": False, "error": str(exc)}
+        self._cancel = CancelToken()
+        self._result = None
+        self._set(
+            running=True,
+            progress=2,
+            phase="dependencies",
+            log=["Checking Python and disk space."],
+            error="",
+            done=False,
+            cancelled=False,
+            dest=str(dest),
+        )
+        self._thread = threading.Thread(target=self._run_install, args=(raw, dest), daemon=True)
+        self._thread.start()
+        return {"ok": True}
+
+    def _run_install(self, raw: dict, dest: Path) -> None:
+        try:
+            root = bundle_root()
+            present = [entry for entry in PAYLOAD_ENTRIES if (root / entry).exists()]
+            if "desktop.py" not in present or "heretic_studio.html" not in present:
+                raise InstallError("The setup bundle is missing Heretic Studio files.")
+            self._set(progress=12, phase="copy")
+            self._log("Copying files.")
+            home = Path.home()
+            writable = sys.platform == "darwin" and os.access(Path("/Applications"), os.W_OK)
+            request = InstallRequest(
+                source_root=root,
+                dest=dest,
+                files=present,
+                required_bytes=payload_bytes(root, present),
+                platform_name=sys.platform,
+                home=home,
+                environ=os.environ,
+                desktop=_as_bool(raw.get("desktop")),
+                start_menu=_as_bool(raw.get("start_menu")),
+                app_launcher=_as_bool(raw.get("app_launcher")),
+                install_heretic_llm=_as_bool(raw.get("heretic_llm")),
+                accept_license=True,
+                cancel=self._cancel,
+                applications_writable=writable,
+            )
+            self._set(progress=55, phase="verify")
+            self._log("Verifying copied files.")
+            result = perform_install(request)
+            self._result = result
+            self._set(progress=100, phase="done", running=False, done=True, dest=str(result.dest))
+            self._log(f"Installed to {result.dest}")
+        except InstallCancelled as exc:
+            self._set(running=False, cancelled=True, error=str(exc), phase="cancelled")
+        except InstallError as exc:
+            self._set(running=False, error=redact(str(exc)), phase="error")
+        except Exception:
+            self._set(running=False, error="Setup failed. Temporary files were removed.", phase="error")
+
+    def launch(self) -> dict[str, object]:
+        if self._result is None:
+            return {"ok": False, "error": "Heretic Studio is not installed yet."}
+        code = run_argv(launch_argv(self._result.payload_dir, sys.executable))
+        if code != 0:
+            return {"ok": False, "error": "Could not launch Heretic Studio."}
+        return {"ok": True}
+
+    def reveal(self) -> dict[str, object]:
+        if self._result is None:
+            return {"ok": False, "error": "Heretic Studio is not installed yet."}
+        code = run_argv(reveal_argv(self._result.dest, sys.platform))
+        if code != 0:
+            return {"ok": False, "error": "Could not open the install folder."}
+        return {"ok": True}
+
+    def minimize(self) -> bool:
+        if self._window is None:
+            return False
+        self._window.minimize()
+        return True
+
+    def toggle_maximize(self) -> bool:
+        if self._window is None:
+            return False
+        if self._maximized:
+            self._window.restore()
+            self._maximized = False
+        else:
+            self._window.maximize()
+            self._maximized = True
+        return self._maximized
+
+    def close(self) -> bool:
+        if self._window is None:
+            return False
+        self._window.destroy()
+        return True
+
+
+def _as_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "--uninstall":
+        if len(args) < 2:
+            print("Usage: setup_app.py --uninstall <install-dir>", file=sys.stderr)
+            return 2
+        try:
+            removed = uninstall(normalize_destination(args[1]))
+        except InstallError as exc:
+            print(redact(str(exc)), file=sys.stderr)
+            return 1
+        print("\n".join(removed))
+        return 0
+    ui = bundle_root() / "installer" / "setup_ui.html"
+    if not ui.is_file():
+        print("setup_ui.html is missing from the setup bundle.", file=sys.stderr)
+        return 1
+    try:
+        import webview
+    except ImportError:
+        print("pywebview is not installed. The preview page is installer/setup_ui.html.", file=sys.stderr)
+        return 1
+    api = SetupAPI()
+    window = webview.create_window(
+        title="Heretic Studio Setup",
+        url=ui.as_uri(),
+        js_api=api,
+        width=1100,
+        height=720,
+        min_size=(390, 640),
+        frameless=True,
+        easy_drag=False,
+        resizable=True,
+    )
+    api.attach(window)
+    webview.start(debug=False)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
