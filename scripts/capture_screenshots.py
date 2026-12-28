@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reusable screenshot & visual QA harness for Heretic Studio.
+"""Reusable screenshot & visual QA harness for Heretic Studio (English default).
 
 Launches the real local FastAPI backend on 127.0.0.1 (random free port),
 drives Headless Chromium across deterministic desktop/mobile/theme/locale views,
@@ -112,33 +112,38 @@ def main() -> int:
             driver.get(file_url)
             time.sleep(0.7)
 
-        _set_prefs(driver, "light", "ko-KR")
+        # 1. Desktop Light en (primary default)
+        _set_prefs(driver, "light", "en")
         driver.execute_script("document.querySelector('.app-scroll')?.scrollTo(0, 0);")
         time.sleep(0.2)
-        report["views"].append(_check_view(driver, "01_desktop_light_ko.png"))
+        report["views"].append(_check_view(driver, "01_desktop_light_en.png"))
 
-        _set_prefs(driver, "dark", "ko-KR")
+        # 2. Desktop Dark en
+        _set_prefs(driver, "dark", "en")
         driver.execute_script("document.querySelector('.app-scroll')?.scrollTo(0, 0);")
         time.sleep(0.2)
-        report["views"].append(_check_view(driver, "02_desktop_dark_ko.png"))
+        report["views"].append(_check_view(driver, "02_desktop_dark_en.png"))
 
-        _set_prefs(driver, "light", "ko-KR")
+        # 3. Desktop Light Model Picker en
+        _set_prefs(driver, "light", "en")
         driver.execute_script(
             "document.getElementById('model-picker-grid')?.scrollIntoView({block:'center'});"
         )
         time.sleep(0.25)
-        report["views"].append(_check_view(driver, "03_desktop_models_picker.png"))
+        report["views"].append(_check_view(driver, "03_desktop_models_picker_en.png"))
 
-        _set_prefs(driver, "dark", "en")
+        # 4. Desktop Dark ko-KR (secondary i18n verification)
+        _set_prefs(driver, "dark", "ko-KR")
         driver.execute_script("document.querySelector('.app-scroll')?.scrollTo(0, 0);")
         time.sleep(0.25)
-        report["views"].append(_check_view(driver, "05_desktop_dark_en.png"))
+        report["views"].append(_check_view(driver, "05_desktop_dark_ko.png"))
 
+        # 5. Mobile Light en
         driver.set_window_size(390, 844)
-        _set_prefs(driver, "light", "ko-KR")
+        _set_prefs(driver, "light", "en")
         driver.execute_script("window.scrollTo(0, 0); document.querySelector('.app-scroll')?.scrollTo(0, 0);")
         time.sleep(0.3)
-        report["views"].append(_check_view(driver, "04_mobile_light_ko.png"))
+        report["views"].append(_check_view(driver, "04_mobile_light_en.png"))
 
         logs = driver.get_log("browser")
         report["console_errors"] = [l["message"] for l in logs if l["level"] == "SEVERE"]
