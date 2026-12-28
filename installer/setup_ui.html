@@ -236,33 +236,29 @@
     .step-compact { display: none; margin: 0; color: var(--text-muted); font-size: 12px; }
     .pane { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
     .pane > .card { flex: 1 1 auto; }
-    .welcome-split {
-      flex: 1 1 auto;
-      display: grid;
-      grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
-      gap: 12px;
-      align-items: stretch;
-      min-height: 0;
+    main.welcome-step .pane {
+      flex: 0 1 auto;
+      width: 100%;
+      align-items: center;
+      margin-block: auto;
+      overflow: auto;
     }
-    main.welcome-step .pane { flex: 1 1 auto; }
-    main.welcome-step .actions { margin-top: 0; }
+    main.welcome-step .actions { display: none; }
+    .welcome-sheet { width: min(640px, 100%); }
     .flow {
       list-style: none;
-      margin: 14px 0 0;
-      padding: 8px 0 0;
+      margin: 0;
+      padding: 12px 0 0;
       border-top: 1px solid var(--border-hairline);
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
-      gap: 4px;
-      flex: 1 1 auto;
-      min-height: 0;
+      gap: 2px;
     }
     .flow-item {
       display: flex;
       align-items: center;
       gap: 10px;
-      min-height: 32px;
+      min-height: 28px;
       color: var(--text-secondary);
       font-size: 13px;
       position: relative;
@@ -270,10 +266,10 @@
     .flow-item:not(:last-child)::after {
       content: "";
       position: absolute;
-      left: 11px;
-      top: 24px;
+      left: 10px;
+      top: 22px;
+      bottom: -2px;
       width: 2px;
-      height: calc(100% - 12px);
       background: var(--border-strong);
     }
     .flow-index {
@@ -292,18 +288,24 @@
     }
     .flow-item.current { color: var(--text-primary); font-weight: 650; }
     .flow-item.current .flow-index { background: var(--accent); color: #fff; }
-    .brand-panel {
-      background: var(--bg-subtle);
-      border: 1px solid var(--border-hairline);
-      border-radius: 12px;
-      padding: 20px 16px;
+    .brand-block {
       display: flex;
       flex-direction: column;
-      justify-content: center;
-      gap: 10px;
+      align-items: flex-start;
+      gap: 8px;
       min-width: 0;
     }
-    .welcome-card { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+    .card.welcome-card {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 22px;
+      flex: 0 0 auto;
+    }
+    .welcome-card .check,
+    .welcome-card .note { margin: 0; }
+    .welcome-notes { display: flex; flex-direction: column; gap: 4px; }
+    .welcome-actions { display: flex; justify-content: flex-end; }
     .brand-copy { min-width: 0; }
     .step-in { animation: slide-fade 220ms var(--t-spring) both; }
     .step-back { animation: slide-back 220ms var(--t-spring) both; }
@@ -317,8 +319,8 @@
     }
     h1 { font-size: 22px; line-height: 1.25; margin: 0; letter-spacing: -0.02em; }
     .lede { margin: 4px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.45; max-width: 68ch; }
-    .welcome-mark { width: 72px; height: 72px; color: var(--accent); flex: none; display: flex; }
-    .welcome-mark svg { display: block; width: 72px; height: 72px; }
+    .welcome-mark { width: 56px; height: 56px; color: var(--accent); flex: none; display: flex; }
+    .welcome-mark svg { display: block; width: 56px; height: 56px; }
     .card {
       background: var(--bg-subtle);
       border: 1px solid var(--border-hairline);
@@ -466,16 +468,14 @@
       .step-compact { display: block; margin-bottom: 2px; }
       main { padding: 12px 14px 10px; }
       h1 { font-size: 20px; }
-      .welcome-split { display: flex; flex-direction: column; }
-      .welcome-card { flex: 1 1 auto; }
-      .flow { flex-direction: row; justify-content: flex-start; gap: 8px; flex: 0 0 auto; }
-      .flow-item:not(:last-child)::after { display: none; }
-      .flow-item span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-      .brand-panel { flex-direction: row; align-items: center; justify-content: flex-start; padding: 12px; }
-      .welcome-mark, .welcome-mark svg { width: 40px; height: 40px; }
+      .welcome-sheet { width: 100%; }
+      .card.welcome-card { padding: 16px; gap: 10px; }
+      .welcome-actions { flex-direction: column; }
+      .welcome-actions .btn { width: 100%; }
+      .welcome-mark, .welcome-mark svg { width: 44px; height: 44px; }
+      .flow { padding-top: 8px; }
       .brand-copy { min-width: 0; }
       .grid, .diag, .progress-wrap, .done { grid-template-columns: minmax(0, 1fr); display: grid; }
-      .themes { flex-direction: column; }
       .actions { flex-direction: column; }
       .actions .btn { width: 100%; }
     }
@@ -881,8 +881,9 @@
       else renderDone(pane, actions);
     }
     function renderWelcome(pane, actions) {
-      const split = el("div", { class: "welcome-split" });
-      const brand = el("div", { class: "brand-panel" });
+      const sheet = el("div", { class: "welcome-sheet" });
+      const card = el("div", { class: "card welcome-card" });
+      const brand = el("div", { class: "brand-block" });
       const badge = el("span", { class: "welcome-mark" });
       badge.appendChild(brandMark());
       const copy = el("div", { class: "brand-copy" });
@@ -890,8 +891,7 @@
       copy.appendChild(el("p", { class: "lede", text: t("welcomeBody") }));
       brand.appendChild(badge);
       brand.appendChild(copy);
-      split.appendChild(brand);
-      const card = el("div", { class: "card welcome-card" });
+      card.appendChild(brand);
       const grid = el("div", { class: "grid" });
       const langField = el("label", { class: "field" });
       langField.appendChild(el("span", { text: t("lang") }));
@@ -931,8 +931,10 @@
       check.appendChild(input);
       check.appendChild(el("span", { text: t("license") }));
       card.appendChild(check);
-      card.appendChild(el("p", { class: "note", text: t("attribution") }));
-      card.appendChild(el("p", { class: "note", text: t("unsigned") }));
+      const notes = el("div", { class: "welcome-notes" });
+      notes.appendChild(el("p", { class: "note", text: t("attribution") }));
+      notes.appendChild(el("p", { class: "note", text: t("unsigned") }));
+      card.appendChild(notes);
       const flow = el("ol", { class: "flow" });
       t("steps").forEach(function (name, index) {
         const item = el("li", { class: "flow-item" + (index === 0 ? " current" : "") });
@@ -941,14 +943,17 @@
         flow.appendChild(item);
       });
       card.appendChild(flow);
-      split.appendChild(card);
-      pane.appendChild(split);
-      if (state.error) pane.appendChild(el("p", { class: "error", text: state.error }));
-      actions.appendChild(button("btn primary", t("next"), function () {
+      if (state.error) card.appendChild(el("p", { class: "error", text: state.error }));
+      const row = el("div", { class: "welcome-actions" });
+      row.appendChild(button("btn primary", t("next"), function () {
         if (!state.accepted) { state.error = t("needLicense"); render(); return; }
         go(2, 1);
       }, !state.accepted));
-      actions.lastChild.id = "next-btn";
+      row.lastChild.id = "next-btn";
+      card.appendChild(row);
+      sheet.appendChild(card);
+      pane.appendChild(sheet);
+      actions.textContent = "";
     }
     function renderSystem(pane, actions) {
       const diag = state.diag || previewDiag();

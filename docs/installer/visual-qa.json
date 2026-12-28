@@ -13,7 +13,7 @@
       "ready": "1",
       "scrollWidth": 1440,
       "file": "01_light_en_1440x900.png",
-      "bytes": 82241,
+      "bytes": 73088,
       "theme": "light",
       "expectedLang": "en",
       "severe": []
@@ -31,7 +31,7 @@
       "ready": "1",
       "scrollWidth": 1440,
       "file": "02_dark_en_1440x900.png",
-      "bytes": 84235,
+      "bytes": 74419,
       "theme": "dark",
       "expectedLang": "en",
       "severe": []
@@ -49,7 +49,7 @@
       "ready": "1",
       "scrollWidth": 1440,
       "file": "03_light_ko_1440x900.png",
-      "bytes": 81897,
+      "bytes": 70707,
       "theme": "light",
       "expectedLang": "ko-KR",
       "severe": []
@@ -67,7 +67,7 @@
       "ready": "1",
       "scrollWidth": 1440,
       "file": "04_dark_ko_1440x900.png",
-      "bytes": 83064,
+      "bytes": 71874,
       "theme": "dark",
       "expectedLang": "ko-KR",
       "severe": []
@@ -85,7 +85,7 @@
       "ready": "1",
       "scrollWidth": 390,
       "file": "05_light_en_390x844.png",
-      "bytes": 60367,
+      "bytes": 64359,
       "theme": "light",
       "expectedLang": "en",
       "severe": []
