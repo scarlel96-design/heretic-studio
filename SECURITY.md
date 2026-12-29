@@ -5,7 +5,8 @@ Heretic Studio inherits **AGPL-3.0-or-later** from upstream `p-e-w/heretic`.
 ## Local API & IPC Hardening
 - **Loopback only**: The local FastAPI bridge binds strictly to `127.0.0.1` (never `0.0.0.0`).
 - **Per-session Bearer auth**: Every mutating and sensitive endpoint (`/api/config/validate`, `/api/jobs/*`, `/api/manifest`, `/api/secrets`) requires a cryptographically secure per-session token generated via `secrets.token_urlsafe(32)` and verified in constant time with `secrets.compare_digest`.
-- **DNS rebinding & CORS defense**: `HostValidationMiddleware` rejects non-loopback `Host` headers, and CORS is restricted to `127.0.0.1` / `localhost` with `allow_credentials=False`.
+- **DNS rebinding & CORS defense**: `HostValidationMiddleware` rejects non-loopback `Host` headers (including bracketed IPv6 host parsing), and CORS is restricted to `127.0.0.1` / `localhost` / Tauri shell origins (`tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`) with `allow_credentials=False`.
+- **Native Shell & Installer Hardening**: Tauri v2 passes session tokens via environment variables only (never CLI argv or SSE URL query strings), binds child sidecars to a Windows Job Object (`KILL_ON_JOB_CLOSE`) and Unix process-group/stdin-EOF cleanup, and the Windows Premium Installer Bootstrapper verifies the embedded NSIS engine SHA-256 digest before extraction or execution while preserving `~/.heretic_studio` user data on rollback/uninstall.
 - **Security headers**: Responses include `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`.
 
 ## Encryption at Rest
@@ -26,4 +27,4 @@ Heretic Studio inherits **AGPL-3.0-or-later** from upstream `p-e-w/heretic`.
 - Update checks use HTTPS-only GitHub REST API requests with timeouts, response size limits (`1 MiB`), and disabled auto-redirects; downloaded artifacts can be verified with `verify_sha256_digest()`. Remote code is never executed automatically.
 
 ## Vulnerability Reporting
-If you discover a security issue in this fork's GUI/backend layer, please open a private security advisory on `scarlel96-design/heretic` (or report privately before posting public exploit details).
+If you discover a security issue in this fork's GUI/backend layer, please open a private security advisory on `scarlel96-design/heretic-studio` (or report privately before posting public exploit details).

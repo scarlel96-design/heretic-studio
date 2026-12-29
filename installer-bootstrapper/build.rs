@@ -6,6 +6,7 @@ use std::path::PathBuf;
 fn main() {
     println!("cargo:rerun-if-env-changed=HERETIC_EMBED_NSIS_PATH");
 
+    let pkg_version = env!("CARGO_PKG_VERSION");
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let default_nsis = manifest_dir
         .parent()
@@ -15,7 +16,7 @@ fn main() {
         .join("release")
         .join("bundle")
         .join("nsis")
-        .join("Heretic Studio_0.4.0-rc.1_x64-setup.exe");
+        .join(format!("Heretic Studio_{pkg_version}_x64-setup.exe"));
 
     let nsis_path = env::var("HERETIC_EMBED_NSIS_PATH")
         .ok()

@@ -9,6 +9,7 @@ Inherits AGPL-3.0-or-later from upstream p-e-w/heretic.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import signal
 import sys
@@ -68,7 +69,7 @@ def main() -> int:
     try:
         import uvicorn
 
-        from backend.app import app
+        from backend.app import app, job_manager
     except Exception as exc:
         print(f"Heretic Studio sidecar failed to import backend: {type(exc).__name__}", file=sys.stderr, flush=True)
         return 1
@@ -80,7 +81,13 @@ def main() -> int:
         log_level="warning",
         access_log=False,
     )
-    server = uvicorn.Server(config)
+    class SidecarServer(uvicorn.Server):
+        async def shutdown(self, sockets=None):
+            # Cancel active job before Uvicorn waits for open SSE log streams.
+            await asyncio.to_thread(job_manager._cancel_active_job)
+            await super().shutdown(sockets)
+
+    server = SidecarServer(config)
 
     def _handle_signal(_signum: int, _frame: object) -> None:
         server.should_exit = True

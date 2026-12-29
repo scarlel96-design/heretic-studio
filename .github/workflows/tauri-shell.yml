@@ -38,10 +38,13 @@ jobs:
       - name: Install frontend packages
         run: npm --prefix frontend ci
 
-      - name: Backend and installer tests
+      - name: Version consistency check
+        run: python scripts/check_version_consistency.py
+
+      - name: Backend, installer, architecture, and version tests
         run: |
           python -m pip install -r backend/requirements.txt
-          python -m unittest backend/test_backend.py backend/test_job_cancellation.py installer/test_installer.py -v
+          python -m unittest backend/test_backend.py backend/test_job_cancellation.py installer/test_installer.py scripts/test_verify_binary_arch.py scripts/test_version_consistency.py -v
 
       - name: Frontend unit tests and production build
         run: |
@@ -174,15 +177,16 @@ jobs:
             python scripts/verify_tauri_bundle.py --platform ${{ matrix.platform }} | tee "dist-artifacts/${{ matrix.name }}/verify-bundle-${{ matrix.name }}.log"
           fi
 
-      - name: Build Windows premium installer bootstrapper (R04)
+      - name: Build Windows premium installer bootstrapper (R04/R05)
         if: matrix.platform == 'windows'
         shell: bash
         run: |
           set -euo pipefail
+          APP_VER="$(tr -d '\r\n' < VERSION)"
           NSIS_EXE="$(find src-tauri/target/release/bundle/nsis -maxdepth 1 -name '*-setup.exe' | head -n 1)"
           test -n "$NSIS_EXE"
           ABS_NSIS="$(python -c "from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())" "$NSIS_EXE")"
-          echo "Embedding NSIS payload: $ABS_NSIS"
+          echo "Embedding NSIS payload (version=$APP_VER): $ABS_NSIS"
           HERETIC_EMBED_NSIS_PATH="$ABS_NSIS" cargo test --manifest-path installer-bootstrapper/Cargo.toml
           HERETIC_EMBED_NSIS_PATH="$ABS_NSIS" cargo build --release --manifest-path installer-bootstrapper/Cargo.toml
           BOOT_BIN="installer-bootstrapper/target/release/heretic-studio-installer.exe"
@@ -190,6 +194,25 @@ jobs:
           python -c "from pathlib import Path; from scripts.verify_binary_arch import verify_binary; print('bootstrapper=' + verify_binary(Path('installer-bootstrapper/target/release/heretic-studio-installer.exe'), 'windows'))"
           "$BOOT_BIN" --verify-embedded
           "$BOOT_BIN" --simulate-tamper-test
+
+      - name: Run isolated Windows install, runtime, Job Object, and 30x reliability matrix (R05-04 / R05-05)
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          NSIS_EXE="$(find src-tauri/target/release/bundle/nsis -maxdepth 1 -name '*-setup.exe' | head -n 1)"
+          BOOT_BIN="installer-bootstrapper/target/release/heretic-studio-installer.exe"
+          SIDECAR_BIN="src-tauri/binaries/heretic-studio-backend-x86_64-pc-windows-msvc.exe"
+          mkdir -p "dist-artifacts/${{ matrix.name }}"
+          python scripts/verify_windows_ci_install.py \
+            --installer "$BOOT_BIN" \
+            --nsis "$NSIS_EXE" \
+            --sidecar "$SIDECAR_BIN" \
+            --matrix-count 30 \
+            --installed-repeats 30 \
+            --env-label "github_actions_windows_latest_isolated" \
+            --report "dist-artifacts/${{ matrix.name }}/windows-ci-install-report.json" \
+            --matrix-report "dist-artifacts/${{ matrix.name }}/windows-isolated-30x-report.json"
 
       - name: Run real Linux DEB and AppImage verification under Xvfb (R03-02 / R04-06)
         if: matrix.platform == 'linux'
@@ -221,10 +244,11 @@ jobs:
           STAGE_DIR="dist-artifacts/${{ matrix.name }}"
           mkdir -p "$STAGE_DIR"
 
+          APP_VER="$(tr -d '\r\n' < VERSION)"
           case "${{ matrix.platform }}" in
             windows)
               cp src-tauri/target/release/bundle/nsis/*.exe "$STAGE_DIR/"
-              cp installer-bootstrapper/target/release/heretic-studio-installer.exe "$STAGE_DIR/Heretic Studio_0.4.0-rc.1_x64-installer.exe"
+              cp installer-bootstrapper/target/release/heretic-studio-installer.exe "$STAGE_DIR/Heretic Studio_${APP_VER}_x64-installer.exe"
               ;;
             linux)
               cp src-tauri/target/release/bundle/deb/*.deb "$STAGE_DIR/"

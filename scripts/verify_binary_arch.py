@@ -98,7 +98,8 @@ def macho_slice(header, expected_subtype=None):
     end = 32 + size
     header.bounds(32, size)
     current = 32
-    has_exec = False
+    executable_ranges = []
+    entry = None
     for _ in range(count):
         require(current + 8 <= end, "truncated Mach-O load command")
         command, length = header.unpack("<II", current)
@@ -111,9 +112,15 @@ def macho_slice(header, expected_subtype=None):
             require(length == 72 + sections * 80 and file_size <= vm_size,
                     "invalid Mach-O segment command")
             header.bounds(offset, file_size)
-            has_exec |= bool(protection & 4 and file_size > 0)
+            if protection & 4 and file_size:
+                executable_ranges.append((offset, offset + file_size))
+        elif command == 0x80000028:
+            require(length == 24 and entry is None, "invalid Mach-O LC_MAIN command")
+            entry, _ = header.unpack("<QQ", current + 8)
         current += length
-    require(current == end and has_exec, "Mach-O has no file-backed executable segment")
+    require(current == end and entry is not None and
+            any(start <= entry < limit for start, limit in executable_ranges),
+            "Mach-O LC_MAIN entry is outside file-backed executable segments")
 
 
 def macho(header):

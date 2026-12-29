@@ -19,6 +19,7 @@ from .schemas import HereticConfigRequest, JobStatusResponse
 from .security import atomic_write_restricted, redact_secrets
 
 MAX_LOG_LINES = 1000
+_POPEN_CLASS = subprocess.Popen
 
 
 def _now_iso() -> str:
@@ -40,7 +41,7 @@ class _JobState:
     proc: subprocess.Popen[str] | None = None
     config_file: str | None = None
     shim_dir: str | None = None
-    lock: threading.RLock = field(default_factory=threading.RLock)
+    lock: threading.Lock = field(default_factory=threading.Lock)
     cleanup_done: threading.Event = field(default_factory=threading.Event)
 
 
@@ -101,7 +102,12 @@ class JobManager:
 
         target = self._run_dry if dry_run else self._run_subprocess
         args = (job, config) if dry_run else (job,)
-        threading.Thread(target=target, args=args, daemon=True).start()
+        try:
+            threading.Thread(target=target, args=args, daemon=True).start()
+        except RuntimeError:
+            self._finish_job(job, 1)
+            self._cleanup_job_resources(job)
+            raise
         return self._to_response(job)
 
     def _run_dry(self, job: _JobState, config: HereticConfigRequest) -> None:
@@ -229,7 +235,7 @@ class JobManager:
                     proc.wait()
                 else:
                     # On Windows, ensure any child worker processes spawned by the CLI are also cleaned up.
-                    if os.name == "nt" and isinstance(getattr(proc, "pid", None), int) and isinstance(proc, subprocess.Popen):
+                    if os.name == "nt" and isinstance(getattr(proc, "pid", None), int) and isinstance(proc, _POPEN_CLASS):
                         subprocess.run(
                             ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                             check=False,
@@ -264,14 +270,17 @@ class JobManager:
             threading.Thread(target=self._stop_process, args=(job, proc), daemon=True).start()
         return self._to_response(job)
 
-    def stop_active_job(self) -> bool:
-        """Cancel the active job and wait for its worker to release resources."""
+    def _cancel_active_job(self) -> _JobState | None:
         with self._lock:
             job = self._jobs.get(self._active_job_id) if self._active_job_id else None
-        if job is None:
-            return True
-        self.cancel_job(job.job_id)
-        return job.cleanup_done.wait(6)
+        if job is not None:
+            self.cancel_job(job.job_id)
+        return job
+
+    def stop_active_job(self) -> bool:
+        """Cancel the active job and wait for its worker to release resources."""
+        job = self._cancel_active_job()
+        return job is None or job.cleanup_done.wait(6)
 
     def get_status(self, job_id: str) -> JobStatusResponse:
         return self._to_response(self._get_job(job_id))

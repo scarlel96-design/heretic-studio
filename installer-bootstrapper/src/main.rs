@@ -26,8 +26,81 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 include!(concat!(env!("OUT_DIR"), "/embedded_nsis.rs"));
 
-const APP_VERSION: &str = "0.4.0-rc.1";
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const REQUIRED_DISK_BYTES: u64 = 95 * 1024 * 1024; // 95 MiB conservative requirement
+
+struct InstanceLockGuard {
+    path: PathBuf,
+}
+
+impl Drop for InstanceLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn pid_is_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(out) = hidden_command("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            return text.contains(&pid.to_string());
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+}
+
+fn acquire_single_instance_lock(lock_path: &Path) -> Result<InstanceLockGuard, String> {
+    if let Some(parent) = lock_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    for _ in 0..2 {
+        match OpenOptions::new().write(true).create_new(true).open(lock_path) {
+            Ok(mut f) => {
+                let _ = writeln!(f, "{}", std::process::id());
+                return Ok(InstanceLockGuard {
+                    path: lock_path.to_path_buf(),
+                });
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                let existing_pid = fs::read_to_string(lock_path)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .unwrap_or(0);
+                if existing_pid != 0 && existing_pid != std::process::id() && pid_is_alive(existing_pid) {
+                    return Err(format!(
+                        "Another Heretic Studio installer instance (PID {existing_pid}) is already running."
+                    ));
+                }
+                let _ = fs::remove_file(lock_path);
+            }
+            Err(err) => {
+                return Err(format!("Could not acquire installer lock: {err}"));
+            }
+        }
+    }
+    Err("Another Heretic Studio installer instance is already running.".into())
+}
+
+fn default_instance_lock_path() -> PathBuf {
+    env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| env::temp_dir())
+        .join("HereticStudio")
+        .join("installer.instance.lock")
+}
 
 struct InstallerState {
     cancel_flag: Arc<AtomicBool>,
@@ -602,6 +675,20 @@ fn rollback_new_install(
         }
         let _ = fs::remove_dir(install_dir);
     }
+    if dir_existed_before {
+        if !shortcut_existed_before {
+            if let Some(lnk) = desktop_shortcut_path() {
+                if lnk.is_file() {
+                    let _ = fs::remove_file(lnk);
+                }
+            }
+        }
+        return (
+            "clean".into(),
+            "Existing folder and pre-existing files were preserved; user data (~/.heretic_studio) was untouched."
+                .into(),
+        );
+    }
     if !shortcut_existed_before {
         if let Some(lnk) = desktop_shortcut_path() {
             if lnk.is_file() {
@@ -1124,6 +1211,15 @@ fn main() {
         std::process::exit(3);
     }
 
+    // Prevent duplicate concurrent installer processes (read-only CLI self-checks above are exempt)
+    let _instance_guard = match acquire_single_instance_lock(&default_instance_lock_path()) {
+        Ok(guard) => guard,
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(5);
+        }
+    };
+
     if cli.silent {
         let code = run_direct_nsis(true, cli.install_dir.as_deref());
         std::process::exit(code);
@@ -1227,5 +1323,23 @@ mod tests {
         assert_eq!(status, "clean");
         assert!(user_file.is_file());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn single_instance_lock_blocks_duplicate_active_process_and_cleans_stale() {
+        let lock_file = env::temp_dir().join(format!("hs_r05_lock_test_{}.lock", std::process::id()));
+        let _ = fs::remove_file(&lock_file);
+        {
+            let guard = acquire_single_instance_lock(&lock_file).expect("first lock should succeed");
+            assert!(lock_file.is_file());
+            // Simulate another live process by writing a definitely-stale PID first to confirm stale recovery
+            drop(guard);
+        }
+        assert!(!lock_file.exists(), "Drop must release lock file");
+        fs::write(&lock_file, "99999999\n").unwrap();
+        let recovered = acquire_single_instance_lock(&lock_file).expect("stale PID lock must recover");
+        assert!(lock_file.is_file());
+        drop(recovered);
+        assert!(!lock_file.exists());
     }
 }

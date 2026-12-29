@@ -3,8 +3,9 @@ name: Release installers
 on:
   pull_request:
   push:
+    # Scoped to legacy setup tags so Tauri v0.4.0+ release tags cannot accidentally publish legacy 0.3.2 Python installers.
     tags:
-      - "v*"
+      - "v*-legacy-setup"
   workflow_dispatch:
 
 permissions:

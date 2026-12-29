@@ -5,11 +5,11 @@
 **Intuitive, security-hardened cross-platform desktop GUI for [p-e-w/heretic](https://github.com/p-e-w/heretic) v2.x**  
 VRAM-aware Hugging Face model browser · Dark/Light/System themes · **8 locales** (`en`, `ko-KR`, `ja`, `zh-CN`, `de`, `es`, `fr`, `pt-BR`)
 
-[![Version](https://img.shields.io/badge/version-v0.3.1-2563eb?style=flat-square)](https://github.com/scarlel96-design/heretic-studio)
+[![Version](https://img.shields.io/badge/version-v0.4.0--rc.1-2563eb?style=flat-square)](VERSION)
 [![License](https://img.shields.io/badge/license-AGPL--3.0--or--later-16a34a?style=flat-square)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square)](backend/requirements.txt)
+[![Python](https://img.shields.io/badge/python-3.10--3.12-3776ab?style=flat-square)](backend/requirements.txt)
 [![Languages](https://img.shields.io/badge/i18n-8%20locales-6366f1?style=flat-square)](locales/)
-[![Status](https://img.shields.io/badge/status-Beta%20%2F%20Preview-d97706?style=flat-square)](#key-features--verification-status)
+[![Status](https://img.shields.io/badge/status-Release%20Candidate%20(v0.4.0--rc.1)-2563eb?style=flat-square)](#key-features--verification-status)
 
 [English](#why-heretic-studio) · [한국어](#-한국어-안내) · [Quickstart](#3-step-quickstart) · [Security](#security--privacy-summary) · [Issues](https://github.com/scarlel96-design/heretic-studio/issues)
 
@@ -40,7 +40,7 @@ Captured from the local `127.0.0.1` server (`scripts/capture_screenshots.py`).
 Configuring `p-e-w/heretic` v2.x from the command line means memorizing TOML plugin keys, model repository IDs, and VRAM limits. Heretic Studio wraps that workflow in a clean, local-first desktop interface without sacrificing transparency or security:
 
 - **VRAM-Aware Hugging Face Model Browser**: 9 curated starter models across `6–8 GB`, `12 GB`, and `24 GB` tiers, plus a live HTTPS-only search proxy (`backend/hf_models.py`) with estimated FP16 / 4-bit VRAM fit badges.
-- **Unified Desktop Shell**: Frameless cross-platform launcher (`desktop.py` via `pywebview` with browser fallback) featuring consistent right-aligned Windows-style window controls (`—`, `□`, `×`).
+- **Native Tauri v2 Desktop Shell & Bundled Sidecar (`src-tauri/`)**: Frameless cross-platform shell with Windows-style right-aligned window controls (`—`, `□`, `×`), standalone PyInstaller Python sidecar (`heretic-studio-backend`), Windows Job Object (`KILL_ON_JOB_CLOSE`) + Unix process-group cleanup, and legacy `desktop.py` launcher preserved for source runs.
 - **Accessible & Multilingual UI (8 Locales)**: Light / Dark / System themes, `prefers-reduced-motion` support, responsive desktop & mobile layouts, and complete locale packs under `locales/` for **`en`**, **`ko-KR`**, **`ja`**, **`zh-CN`**, **`de`**, **`es`**, **`fr`**, and **`pt-BR`** backed by automated key/placeholder parity tests.
 - **Hardened Local Bridge**: Loopback-only FastAPI backend (`127.0.0.1`) with per-session Bearer auth, OS `keyring` + `Scrypt`/`AES-256-GCM` secret vault, `shell=False` execution, and SSE log redaction.
 
@@ -92,21 +92,23 @@ chmod +x run_desktop.sh && ./run_desktop.sh
 pip install -U heretic-llm
 ```
 
-### Animated setup
+### Native Distribution Installers (`v0.4.0-rc.1` / Tauri v2)
 
-`installer/setup_ui.html` is an offline five-step setup (no CDN). Launch it with:
+See [`docs/release-v0.4.0/USER_INSTALL_AND_GPU_GUIDE.md`](docs/release-v0.4.0/USER_INSTALL_AND_GPU_GUIDE.md) for complete installation, GPU setup, and troubleshooting instructions.
 
-```bash
-python installer/setup_app.py
-```
+- **Windows (`x86_64`)**:
+  - **Primary Recommended Installer**: `Heretic Studio_<version>_x64-installer.exe` (Native 7-step Premium Installer Bootstrapper with Light/Dark/System themes, 8 languages, compile-time SHA-256 verification of the embedded NSIS engine, `/S /D=...` silent support, and automatic WebView2-missing fallback).
+  - **Alternative Direct NSIS Installer**: `Heretic Studio_<version>_x64-setup.exe` (branded NSIS engine, single Add/Remove Programs entry and `uninstall.exe`).
+- **Linux (`x86_64`)**: `Heretic Studio_<version>_amd64.deb` (Debian/Ubuntu) and `Heretic Studio_<version>_amd64.AppImage` (portable; use `APPIMAGE_EXTRACT_AND_RUN=1` if FUSE is unavailable).
+- **macOS (`aarch64` / Apple Silicon only)**: `Heretic Studio_<version>_aarch64.dmg` (custom drag-to-Applications disk image) and `Heretic Studio.app.tar.gz`.
 
-Default locations are `%LOCALAPPDATA%\Programs\HereticStudio` on Windows, `/Applications/Heretic Studio.app` or `~/Applications/Heretic Studio.app` on macOS, and `~/.local/share/heretic-studio` on Linux. `heretic-llm` stays an optional external program from [p-e-w/heretic](https://github.com/p-e-w/heretic) and is not vendored.
+**Important Known Limitations & Security Notice**:
+- **Unsigned / Un-notarized Binaries**: Windows binaries are **unsigned** (SmartScreen warning expected — verify SHA-256 first) and macOS binaries are **ad-hoc signed and not notarized by Apple** (Gatekeeper warning expected — open via Finder → Control-click → Open; do not globally disable Gatekeeper).
+- **External Heretic CLI**: `p-e-w/heretic` (`heretic-llm` v2.x) is **NOT vendored** inside installers and must be installed separately (`pip install -U heretic-llm`) for live GPU execution.
+- **Model Formats & VRAM**: Heretic v2.x operates on Hugging Face `transformers` (`safetensors`/PyTorch) models and does **not** accept standalone `.gguf` files as direct CLI input. Consumer 4 GB VRAM GPUs support small models (e.g. `135M`–`500M`) or 4-bit quantized small models with low `batch_size`.
+- **Linux Runtime Verification Scope**: Automated Linux verification runs under Xvfb CI (`ubuntu-latest`), separate from physical desktop compositors.
 
-Release builds are **unsigned**:
-
-- **Windows SmartScreen** may warn on `Heretic-Studio-Setup-win-x64.exe`. Choose **More info**, then **Run anyway**.
-- **macOS Gatekeeper** may block `Heretic-Studio-mac-arm64.dmg`. Open it from the context menu, or allow it in **System Settings → Privacy & Security**.
-- Linux ships `Heretic-Studio-linux-x86_64.AppImage` when the builder can produce one. If a release instead contains `Heretic-Studio-linux-x86_64.tar.gz` and `install-heretic-studio.sh`, that archive is the format for that tag.
+> **Legacy Python Setup (`installer/setup_app.py`, `0.3.2`)**: Preserved in `installer/` for historical compatibility and regression tests; it is **not** the primary Tauri v2 desktop product installer.
 
 ### Standalone Preview Mode
 

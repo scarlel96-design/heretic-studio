@@ -1,228 +1,199 @@
-"""Confirm platform Tauri bundles contain the Python sidecar and match expected architecture."""
+"""Verify the main executable and sidecar in Tauri release packages (DEB, AppImage, DMG, APP, NSIS)."""
 
 from __future__ import annotations
 
 import argparse
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verify_external_bin import assert_expected_arch, detect_binary_arch
+if __package__:
+    from .verify_binary_arch import PLATFORMS, verify_binary, verify_pair
+else:
+    from verify_binary_arch import PLATFORMS, verify_binary, verify_pair
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-SIDECAR_NAME = "heretic-studio-backend"
-MAIN_BIN_NAME = "heretic-studio"
-
-
-def _release_root() -> Path:
-    return REPO_ROOT / "src-tauri" / "target" / "release"
+RELEASE = Path(__file__).resolve().parent.parent / "src-tauri" / "target" / "release"
+MAIN = "heretic-studio"
+SIDECAR = "heretic-studio-backend"
 
 
-def _fail(message: str) -> int:
-    print(message, file=sys.stderr)
-    return 1
+def collect(root: Path, pattern: str) -> list[Path]:
+    matches = sorted(p for p in root.glob(pattern) if p.is_file() or p.is_dir()) if root.exists() else []
+    if not matches:
+        raise ValueError(f"No {pattern} under {root}")
+    return matches
 
 
-def _regular_files(root: Path, pattern: str) -> list[Path]:
-    if not root.exists():
-        return []
-    return sorted(path for path in root.glob(pattern) if path.is_file())
+def check_directory(root: Path, platform: str, main: str = MAIN) -> None:
+    extension = ".exe" if platform == "windows" else ""
+    verify_pair(root / (main + extension), root / (SIDECAR + extension), platform)
+    if platform != "windows":
+        for name in (main, SIDECAR):
+            if root.joinpath(name).stat().st_mode & 0o111 == 0:
+                raise ValueError(f"{root / name}: file is not executable")
 
 
-def _find_sidecar(root: Path) -> list[Path]:
-    found: list[Path] = []
-    if not root.exists():
-        return found
-    for path in root.rglob("*"):
-        if path.is_file() and path.name.startswith(SIDECAR_NAME):
-            found.append(path)
-    return found
-
-
-def verify_linux(release: Path, require_appimage: bool = False) -> int:
-    triple = "x86_64-unknown-linux-gnu"
-    main_bin = release / MAIN_BIN_NAME
-    if main_bin.is_file():
-        main_arch = assert_expected_arch(main_bin, triple)
-        print(f"main_bin={main_bin}")
-        print(f"main_arch={main_arch}")
-
-    packages = _regular_files(release / "bundle" / "deb", "*.deb")
-    if not packages:
-        return _fail(f"Linux .deb was not produced under {release / 'bundle' / 'deb'}")
-    for package in packages:
-        proc = subprocess.run(
-            ["dpkg-deb", "-c", str(package)],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if proc.returncode != 0:
-            return _fail(proc.stderr.strip() or f"dpkg-deb failed for {package}")
-        matches = []
-        for line in proc.stdout.splitlines():
-            if SIDECAR_NAME not in line:
-                continue
-            mode = line.split(maxsplit=1)[0]
-            if mode.startswith("-") and "x" in mode:
-                matches.append(line)
-        if not matches:
-            return _fail(f"{package} does not contain an executable {SIDECAR_NAME}")
+def verify_linux(release: Path, require_appimage: bool = False) -> None:
+    for package in collect(release / "bundle" / "deb", "*.deb"):
         print(f"deb={package}")
         print(f"deb_size={package.stat().st_size}")
-        print(f"deb_sidecar={matches[0]}")
+        with tempfile.TemporaryDirectory(prefix="hs-verify-") as tmp:
+            root = Path(tmp)
+            archive = root / "data.tar"
+            with archive.open("wb") as stream:
+                subprocess.run(
+                    ["dpkg-deb", "--fsys-tarfile", str(package)],
+                    stdout=stream,
+                    check=True,
+                    timeout=120,
+                )
+            with tarfile.open(archive) as members:
+                for name in (MAIN, SIDECAR):
+                    candidates = [
+                        member
+                        for member in members
+                        if member.name.removeprefix("./") == "usr/bin/" + name
+                    ]
+                    if len(candidates) != 1 or not candidates[0].isfile():
+                        raise ValueError(f"{package}: missing or ambiguous regular usr/bin/{name}")
+                    member = candidates[0]
+                    with members.extractfile(member) as src, root.joinpath(name).open("wb") as dest:
+                        shutil.copyfileobj(src, dest)
+                    root.joinpath(name).chmod(member.mode & 0o777)
+            check_directory(root, "linux")
 
-    appimages = _regular_files(release / "bundle" / "appimage", "*.AppImage")
+    appimage_dir = release / "bundle" / "appimage"
+    appimages = sorted(p for p in appimage_dir.glob("*.AppImage") if p.is_file()) if appimage_dir.exists() else []
     if require_appimage and not appimages:
-        return _fail(f"Linux .AppImage was not produced under {release / 'bundle' / 'appimage'}")
+        raise ValueError(f"No *.AppImage under {appimage_dir}")
     for appimage in appimages:
         appimage.chmod(appimage.stat().st_mode | 0o755)
-        app_arch = assert_expected_arch(appimage, triple)
+        appimage_arch = verify_binary(appimage, "linux")
         with tempfile.TemporaryDirectory(prefix="hs-appimage-verify-") as tmpdir:
             env = os.environ.copy()
             env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
-            proc = subprocess.run(
+            subprocess.run(
                 [str(appimage), "--appimage-extract"],
                 cwd=tmpdir,
                 env=env,
-                check=False,
+                check=True,
                 capture_output=True,
                 text=True,
+                timeout=120,
             )
-            if proc.returncode != 0:
-                return _fail(proc.stderr.strip() or f"AppImage extract failed for {appimage}")
             extracted = Path(tmpdir) / "squashfs-root"
-            sidecars = [p for p in _find_sidecar(extracted) if p.stat().st_mode & 0o111]
-            if not sidecars:
-                return _fail(f"{appimage} does not contain an executable {SIDECAR_NAME}")
-            sidecar_arch = assert_expected_arch(sidecars[0], triple)
+            usr_bin = extracted / "usr" / "bin"
+            check_directory(usr_bin, "linux")
             print(f"appimage={appimage}")
             print(f"appimage_size={appimage.stat().st_size}")
-            print(f"appimage_arch={app_arch}")
-            print(f"appimage_sidecar={sidecars[0].relative_to(extracted)}")
-            print(f"appimage_sidecar_arch={sidecar_arch}")
-    return 0
+            print(f"appimage_arch={appimage_arch}")
 
 
-def verify_macos(release: Path) -> int:
-    triple = "aarch64-apple-darwin"
-    apps = sorted(path for path in (release / "bundle" / "macos").glob("*.app") if path.is_dir())
-    if not apps:
-        return _fail(f"macOS .app was not produced under {release / 'bundle' / 'macos'}")
-    for app in apps:
-        macos_dir = app / "Contents" / "MacOS"
-        sidecars = _find_sidecar(app)
-        executable = [path for path in sidecars if path.stat().st_mode & 0o111]
-        if not executable:
-            return _fail(f"{app} does not contain an executable {SIDECAR_NAME}")
-        sidecar_arch = assert_expected_arch(executable[0], triple)
-        main_bins = [
-            p
-            for p in (macos_dir.iterdir() if macos_dir.is_dir() else [])
-            if p.is_file() and not p.name.startswith(SIDECAR_NAME) and (p.stat().st_mode & 0o111)
-        ]
-        if not main_bins:
-            return _fail(f"{app} does not contain a main executable under Contents/MacOS")
-        main_arch = assert_expected_arch(main_bins[0], triple)
-        print(f"app={app}")
-        print(f"app_main={main_bins[0]}")
-        print(f"app_main_arch={main_arch}")
-        print(f"app_sidecar={executable[0]}")
-        print(f"app_sidecar_arch={sidecar_arch}")
+def check_app(app: Path) -> None:
+    print(f"app={app}")
+    with app.joinpath("Contents", "Info.plist").open("rb") as stream:
+        main = plistlib.load(stream).get("CFBundleExecutable")
+    if not isinstance(main, str) or not main or Path(main).name != main or main in (".", ".."):
+        raise ValueError(f"{app}: invalid CFBundleExecutable")
+    check_directory(app / "Contents" / "MacOS", "macos", main)
 
-    images = _regular_files(release / "bundle" / "dmg", "*.dmg")
-    if not images:
-        return _fail(f"macOS .dmg was not produced under {release / 'bundle' / 'dmg'}")
-    for image in images:
-        mount = release / "bundle" / "dmg" / f".mount-{image.stem}"
-        mount.mkdir(parents=True, exist_ok=True)
-        attached = False
-        try:
-            proc = subprocess.run(
-                ["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(mount), str(image)],
-                check=False,
-                capture_output=True,
-                text=True,
+
+def verify_macos(release: Path) -> None:
+    for app in collect(release / "bundle" / "macos", "*.app"):
+        check_app(app)
+    for image in collect(release / "bundle" / "dmg", "*.dmg"):
+        print(f"dmg={image}")
+        print(f"dmg_size={image.stat().st_size}")
+        with tempfile.TemporaryDirectory(prefix="hs-verify-") as mount:
+            subprocess.run(
+                ["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, str(image)],
+                check=True,
+                timeout=120,
             )
-            if proc.returncode != 0:
-                return _fail(proc.stderr.strip() or f"hdiutil attach failed for {image}")
-            attached = True
-            sidecars = [path for path in _find_sidecar(mount) if path.stat().st_mode & 0o111]
-            if not sidecars:
-                return _fail(f"{image} does not contain an executable {SIDECAR_NAME}")
-            dmg_sidecar_arch = assert_expected_arch(sidecars[0], triple)
-            print(f"dmg={image}")
-            print(f"dmg_size={image.stat().st_size}")
-            print(f"dmg_sidecar={sidecars[0]}")
-            print(f"dmg_sidecar_arch={dmg_sidecar_arch}")
-        finally:
-            if attached:
-                subprocess.run(
-                    ["hdiutil", "detach", str(mount)],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                )
-            if mount.exists():
-                shutil.rmtree(mount, ignore_errors=True)
-    return 0
+            try:
+                for app in collect(Path(mount), "*.app"):
+                    check_app(app)
+            finally:
+                subprocess.run(["hdiutil", "detach", mount], check=True, timeout=30)
 
 
-def verify_windows(release: Path) -> int:
-    triple = "x86_64-pc-windows-msvc"
-    main_bin = release / f"{MAIN_BIN_NAME}.exe"
-    if main_bin.is_file():
-        main_arch = assert_expected_arch(main_bin, triple)
-        print(f"main_bin={main_bin}")
-        print(f"main_arch={main_arch}")
-
-    installers = _regular_files(release / "bundle" / "nsis", "*.exe")
-    if not installers:
-        return _fail(f"Windows NSIS installer was not produced under {release / 'bundle' / 'nsis'}")
-    scripts = sorted((release / "nsis").rglob("installer.nsi")) if (release / "nsis").exists() else []
+def verify_windows(release: Path) -> None:
+    installers = collect(release / "bundle" / "nsis", "*.exe")
+    seven_zip = shutil.which("7z") or shutil.which("7z.exe")
+    if not seven_zip:
+        candidate = Path(r"C:\Program Files\7-Zip\7z.exe")
+        if candidate.is_file():
+            seven_zip = str(candidate)
+    if not seven_zip:
+        raise ValueError("NOT_RUN: 7-Zip is required to inspect NSIS payloads")
     for installer in installers:
-        nsi_hit = ""
-        for script in scripts:
-            text = script.read_text(encoding="utf-8", errors="replace")
-            if SIDECAR_NAME in text and "File" in text:
-                nsi_hit = str(script)
-                break
-        blob = installer.read_bytes()
-        utf16 = SIDECAR_NAME.encode("utf-16le")
-        byte_hit = SIDECAR_NAME.encode("utf-8") in blob or utf16 in blob
-        if not nsi_hit and not byte_hit:
-            return _fail(f"{installer} has no {SIDECAR_NAME} NSIS script entry or filename")
-        if blob[:2] != b"MZ":
-            return _fail(f"{installer} is not a Windows PE installer executable")
         print(f"nsis={installer}")
         print(f"nsis_size={installer.stat().st_size}")
-        print(f"nsis_script={nsi_hit or 'embedded-name'}")
-        print(f"nsis_name_in_installer={str(byte_hit).lower()}")
-    return 0
+        # An NSIS bootstrapper can be 32-bit even when its payload is 64-bit.
+        with tempfile.TemporaryDirectory(prefix="hs-verify-") as tmp:
+            root = Path(tmp)
+            subprocess.run(
+                [
+                    seven_zip,
+                    "x",
+                    "-y",
+                    f"-o{root}",
+                    str(installer),
+                    f"-ir!{MAIN}.exe",
+                    f"-ir!{SIDECAR}.exe",
+                ],
+                check=True,
+                timeout=120,
+            )
+            mains = list(root.rglob(f"{MAIN}.exe"))
+            sidecars = list(root.rglob(f"{SIDECAR}.exe"))
+            if len(mains) != 1 or len(sidecars) != 1 or mains[0].parent != sidecars[0].parent:
+                raise ValueError(f"{installer}: expected exactly one colocated main and sidecar")
+            check_directory(mains[0].parent, "windows")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify a Tauri bundle contains the sidecar")
-    parser.add_argument("--platform", choices=("linux", "macos", "windows"), required=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--platform", choices=PLATFORMS, required=True)
+    parser.add_argument("--release-dir", type=Path, default=RELEASE)
+    parser.add_argument(
+        "--extracted-dir",
+        type=Path,
+        help="Verify an independently extracted or installed executable directory",
+    )
     parser.add_argument(
         "--require-appimage",
         action="store_true",
         help="Require Linux .AppImage in addition to .deb",
     )
     args = parser.parse_args()
-    release = _release_root()
+    release = args.release_dir.resolve()
     try:
-        if args.platform == "linux":
-            return verify_linux(release, require_appimage=args.require_appimage)
-        if args.platform == "macos":
-            return verify_macos(release)
-        return verify_windows(release)
-    except RuntimeError as exc:
-        return _fail(str(exc))
+        if args.extracted_dir:
+            if args.extracted_dir.suffix == ".app" and args.platform == "macos":
+                check_app(args.extracted_dir)
+            else:
+                check_directory(args.extracted_dir, args.platform)
+        else:
+            if (release / (MAIN + (".exe" if args.platform == "windows" else ""))).is_file() and (
+                release / (SIDECAR + (".exe" if args.platform == "windows" else ""))
+            ).is_file():
+                check_directory(release, args.platform)
+            if args.platform == "linux":
+                verify_linux(release, require_appimage=args.require_appimage)
+            elif args.platform == "macos":
+                verify_macos(release)
+            else:
+                verify_windows(release)
+    except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as exc:
+        print(f"Bundle verification failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

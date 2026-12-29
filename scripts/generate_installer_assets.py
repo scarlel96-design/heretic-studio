@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ASSET_DIR = REPO_ROOT / "src-tauri" / "installer-assets"
 ICON_DIR = REPO_ROOT / "src-tauri" / "icons"
+APP_VERSION = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
 
 def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -124,7 +125,7 @@ def build_nsis_sidebar(out_path: Path) -> None:
     f_sub = _load_font(10, bold=False)
     f_ver = _load_font(10, bold=True)
 
-    ver = "v0.4.0-rc.1"
+    ver = f"v{APP_VERSION}"
     vw = od.textlength(ver, font=f_ver)
     pill_x1 = int((w - vw) / 2 - 10)
     pill_x2 = int((w + vw) / 2 + 10)
@@ -170,7 +171,7 @@ def build_nsis_header(out_path: Path) -> None:
     f_title = _load_font(12, bold=True)
     f_ver = _load_font(9, bold=False)
     od.text((12, 14), "Heretic Studio", font=f_title, fill=(248, 250, 252, 255))
-    od.text((12, 31), "v0.4.0-rc.1 · Setup", font=f_ver, fill=(147, 197, 253, 240))
+    od.text((12, 31), f"v{APP_VERSION} · Setup", font=f_ver, fill=(147, 197, 253, 240))
     od.line((0, h - 1, w, h - 1), fill=(47, 107, 255, 130), width=1)
     img.alpha_composite(overlay)
 
@@ -206,7 +207,7 @@ def build_macos_dmg_background(out_path: Path) -> None:
     f_hint = _load_font(13, bold=True)
     f_foot = _load_font(10, bold=False)
 
-    ver = "v0.4.0-rc.1 · Apple Silicon"
+    ver = f"v{APP_VERSION} · Apple Silicon"
     vw = cd.textlength(ver, font=f_pill)
     px2 = w - 34
     px1 = int(px2 - vw - 22)

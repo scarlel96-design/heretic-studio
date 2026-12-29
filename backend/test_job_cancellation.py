@@ -1,10 +1,15 @@
 """Check cancellation with bounded threads and synthetic jobs."""
 
 import faulthandler
+import sys
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
+from fastapi.testclient import TestClient
+
+from backend.app import app
 from backend.runner import JobManager, _JobState
 from backend.schemas import HereticConfigRequest
 
@@ -175,6 +180,63 @@ class JobCancellation(unittest.TestCase):
         _, result = self.bounded(cleanup, cancel)
         self.assertEqual((result.status, result.exit_code), ("completed", 0))
         self.assertIsNone(self.manager._active_job_id)
+
+    def test_d10_lifespan_waits_for_active_worker(self):
+        job = self.job()
+        self.manager._active_job_id = job.job_id
+        process = Mock(stdout=None, pid=123)
+        process.poll.return_value = None
+        entered, terminated = threading.Event(), threading.Event()
+        process.terminate.side_effect = terminated.set
+
+        def wait(timeout=None):
+            entered.set()
+            if not terminated.wait(LIMIT):
+                raise AssertionError("Lifespan did not cancel the child")
+            return 1
+
+        process.wait.side_effect = wait
+        with patch("backend.app.job_manager", self.manager):
+            with patch("backend.runner.subprocess.Popen", return_value=process):
+                with TestClient(app):
+                    worker = threading.Thread(target=self.manager._run_subprocess, args=(job,),
+                                              daemon=True)
+                    worker.start()
+                    self.assertTrue(entered.wait(LIMIT))
+        worker.join(LIMIT)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(self.manager.get_status(job.job_id).status, "cancelled")
+        process.terminate.assert_called_once()
+
+    def test_real_subprocess_cancel_no_orphan_and_sse_closes(self):
+        """Real OS subprocess test: cancel terminates live child, cleans active lock, and closes SSE stream."""
+        argv = [sys.executable, "-u", "-c", "import time; print('STARTED_REAL_PROC', flush=True); time.sleep(30)"]
+        job = _JobState(job_id="real-proc-cancel", argv=argv)
+        self.manager._jobs[job.job_id] = job
+        self.manager._active_job_id = job.job_id
+        worker = threading.Thread(target=self.manager._run_subprocess, args=(job,), daemon=True)
+        worker.start()
+
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            with job.lock:
+                if job.proc is not None and any("STARTED_REAL_PROC" in l for l in job.logs):
+                    break
+            time.sleep(0.05)
+        self.assertIsNotNone(job.proc, "Real subprocess did not start in time")
+        proc = job.proc
+
+        res = self.manager.cancel_job(job.job_id)
+        self.assertEqual(res.status, "cancelled")
+        self.assertTrue(job.cleanup_done.wait(8.0), "Real subprocess cleanup did not complete")
+        worker.join(5.0)
+        self.assertFalse(worker.is_alive())
+        self.assertIsNotNone(proc.poll(), "Cancelled OS subprocess remained alive (orphan)")
+        self.assertIsNone(self.manager._active_job_id)
+
+        sse_events = list(self.manager.stream_logs(job.job_id))
+        self.assertTrue(any("STARTED_REAL_PROC" in ev for ev in sse_events))
+        self.assertTrue(sse_events[-1].startswith("event: done\ndata: cancelled"))
 
 
 if __name__ == "__main__":
