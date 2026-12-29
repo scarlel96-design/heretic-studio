@@ -93,16 +93,75 @@ def http_req(
         conn.close()
 
 
+def to_long_path(path: Path) -> str:
+    raw = str(path.resolve())
+    if os.name == "nt":
+        buf = ctypes.create_unicode_buffer(32768)
+        n = ctypes.windll.kernel32.GetLongPathNameW(raw, buf, len(buf))
+        if n > 0:
+            return buf.value
+    return raw
+
+
 def list_procs_under(prefix: Path, name_contains: str = "") -> list[int]:
-    norm = str(prefix.resolve()).replace("'", "''")
-    extra = f" -and $_.Name -like '*{name_contains}*'" if name_contains else ""
-    ps = (
-        f"Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -and "
-        f"$_.ExecutablePath.StartsWith('{norm}', [System.StringComparison]::OrdinalIgnoreCase){extra} }} | "
-        "Select-Object -ExpandProperty ProcessId"
-    )
-    res = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True)
-    return [int(x.strip()) for x in res.stdout.splitlines() if x.strip().isdigit()]
+    norm = to_long_path(prefix).lower().rstrip("\\") + "\\"
+    needle = name_contains.lower()
+    if os.name != "nt":
+        return []
+
+    TH32CS_SNAPPROCESS = 0x00000002
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wt.DWORD),
+            ("cntUsage", wt.DWORD),
+            ("th32ProcessID", wt.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wt.DWORD),
+            ("cntThreads", wt.DWORD),
+            ("th32ParentProcessID", wt.DWORD),
+            ("pcPriClassBase", wt.LONG),
+            ("dwFlags", wt.DWORD),
+            ("szExeFile", wt.WCHAR * 260),
+        ]
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateToolhelp32Snapshot.restype = wt.HANDLE
+    kernel32.OpenProcess.restype = wt.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+    kernel32.QueryFullProcessImageNameW.restype = wt.BOOL
+
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not snap or snap == INVALID_HANDLE_VALUE:
+        return []
+    pids: list[int] = []
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        if not kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+            return []
+        buf = ctypes.create_unicode_buffer(32768)
+        while True:
+            pid = int(entry.th32ProcessID)
+            exe_name = entry.szExeFile.lower()
+            if pid > 0 and (not needle or needle in exe_name):
+                hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+                if hproc:
+                    try:
+                        size = wt.DWORD(len(buf))
+                        if kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(size)):
+                            img = buf.value.lower()
+                            if img.startswith(norm):
+                                pids.append(pid)
+                    finally:
+                        kernel32.CloseHandle(hproc)
+            if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                break
+    finally:
+        kernel32.CloseHandle(snap)
+    return pids
 
 
 def find_listening_port_for_pids(pids: list[int]) -> int | None:
@@ -366,12 +425,19 @@ def probe_sidecar_repeated(
     }
 
 
-def verify_installed_app_cycle(install_dir: Path, repeat_launches: int = 1) -> dict[str, Any]:
+def verify_installed_app_cycle(
+    install_dir: Path,
+    repeat_launches: int = 1,
+    require_uninstaller: bool = True,
+    run_job_object_test: bool = True,
+) -> dict[str, Any]:
     main_exe = install_dir / "heretic-studio.exe"
     sidecar_exe = install_dir / "heretic-studio-backend.exe"
     uninst_exe = install_dir / "uninstall.exe"
-    if not (main_exe.is_file() and sidecar_exe.is_file() and uninst_exe.is_file()):
+    if not (main_exe.is_file() and sidecar_exe.is_file()):
         raise RuntimeError(f"Expected binaries missing under {install_dir}")
+    if require_uninstaller and not uninst_exe.is_file():
+        raise RuntimeError(f"Expected uninstall.exe missing under {install_dir}")
     main_arch = verify_binary(main_exe, "windows")
     sidecar_arch = verify_binary(sidecar_exe, "windows")
 
@@ -462,54 +528,56 @@ def verify_installed_app_cycle(install_dir: Path, repeat_launches: int = 1) -> d
         launch_runs.append(rec)
 
     # Job Object Force-Kill parent test (taskkill /F /PID WITHOUT /T -> OS Job Object must reap child)
-    fk_proc = subprocess.Popen([str(main_exe)], cwd=str(install_dir), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    fk_port = None
-    fk_bpids: list[int] = []
-    try:
-        deadline = time.monotonic() + 35.0
-        while time.monotonic() < deadline:
-            fk_bpids = list_procs_under(install_dir, "heretic-studio-backend")
-            if fk_bpids:
-                cand = find_listening_port_for_pids(fk_bpids)
-                if cand:
-                    try:
-                        st, _, _ = http_req("127.0.0.1", cand, "GET", "/api/health", timeout=3.0)
-                        if st == 200:
-                            fk_port = cand
-                            break
-                    except OSError:
-                        pass
-            time.sleep(0.3)
-        if not fk_port:
-            raise RuntimeError("Installed app did not start sidecar for Job Object force-kill test")
-        subprocess.run(["taskkill", "/F", "/PID", str(fk_proc.pid)], capture_output=True, check=False)
-        fk_proc.wait(timeout=10)
-        # Wait up to 8s for Windows Job Object KILL_ON_JOB_CLOSE to reap sidecar
-        rem_fk: list[int] = []
-        deadline = time.monotonic() + 8.0
-        while time.monotonic() < deadline:
-            rem_fk = list_procs_under(install_dir)
-            if not rem_fk and not is_port_listening(fk_port, "127.0.0.1"):
-                break
-            time.sleep(0.25)
-        fk_port_busy = is_port_listening(fk_port, "127.0.0.1")
-        force_kill_result = {
-            "parent_pid": fk_proc.pid,
-            "sidecar_pids_before_kill": fk_bpids,
-            "sidecar_port_before_kill": fk_port,
-            "leftover_pids_after_kill": rem_fk,
-            "port_listening_after_kill": fk_port_busy,
-            "ok": (len(rem_fk) == 0 and not fk_port_busy),
-        }
-    finally:
-        if fk_proc.poll() is None:
-            fk_proc.kill()
-            fk_proc.wait(timeout=5)
+    force_kill_result: dict[str, Any] = {"skipped": True, "ok": True}
+    if run_job_object_test:
+        fk_proc = subprocess.Popen([str(main_exe)], cwd=str(install_dir), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        fk_port = None
+        fk_bpids: list[int] = []
+        try:
+            deadline = time.monotonic() + 35.0
+            while time.monotonic() < deadline:
+                fk_bpids = list_procs_under(install_dir, "heretic-studio-backend")
+                if fk_bpids:
+                    cand = find_listening_port_for_pids(fk_bpids)
+                    if cand:
+                        try:
+                            st, _, _ = http_req("127.0.0.1", cand, "GET", "/api/health", timeout=3.0)
+                            if st == 200:
+                                fk_port = cand
+                                break
+                        except OSError:
+                            pass
+                time.sleep(0.3)
+            if not fk_port:
+                raise RuntimeError("Installed app did not start sidecar for Job Object force-kill test")
+            subprocess.run(["taskkill", "/F", "/PID", str(fk_proc.pid)], capture_output=True, check=False)
+            fk_proc.wait(timeout=10)
+            # Wait up to 8s for Windows Job Object KILL_ON_JOB_CLOSE to reap sidecar
+            rem_fk: list[int] = []
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline:
+                rem_fk = list_procs_under(install_dir)
+                if not rem_fk and not is_port_listening(fk_port, "127.0.0.1"):
+                    break
+                time.sleep(0.25)
+            fk_port_busy = is_port_listening(fk_port, "127.0.0.1")
+            force_kill_result = {
+                "parent_pid": fk_proc.pid,
+                "sidecar_pids_before_kill": fk_bpids,
+                "sidecar_port_before_kill": fk_port,
+                "leftover_pids_after_kill": rem_fk,
+                "port_listening_after_kill": fk_port_busy,
+                "ok": (len(rem_fk) == 0 and not fk_port_busy),
+            }
+        finally:
+            if fk_proc.poll() is None:
+                fk_proc.kill()
+                fk_proc.wait(timeout=5)
 
     return {
         "main_arch": main_arch,
         "sidecar_arch": sidecar_arch,
-        "uninstaller_exists": True,
+        "uninstaller_exists": uninst_exe.is_file(),
         "launch_total": repeat_launches,
         "launch_passed": passed,
         "launch_failed": repeat_launches - passed,
@@ -543,6 +611,7 @@ def main() -> int:
     parser.add_argument("--installer", type=Path, required=True, help="Path to Premium Installer (*-installer.exe)")
     parser.add_argument("--nsis", type=Path, required=True, help="Path to NSIS Installer (*-setup.exe)")
     parser.add_argument("--sidecar", type=Path, required=True, help="Path to freshly built PyInstaller sidecar exe")
+    parser.add_argument("--tauri-release-dir", type=Path, default=None, help="Optional dir containing Tauri Release exe + sidecar")
     parser.add_argument("--report", type=Path, required=True, help="Output JSON for R05-05 install verification")
     parser.add_argument("--matrix-report", type=Path, default=None, help="Output JSON for R05-04 30x matrix")
     parser.add_argument("--matrix-count", type=int, default=30, help="Repetitions per target in R05-04 matrix")
@@ -568,10 +637,60 @@ def main() -> int:
     sentinel_text = "r05-preserve-user-data-check"
     sentinel.write_text(sentinel_text, encoding="utf-8")
 
-    base_tmp = Path(tempfile.mkdtemp(prefix="hs-r05-win-verify-"))
+    temp_root = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir())
+    base_tmp = Path(to_long_path(Path(tempfile.mkdtemp(prefix="hs-r05-win-verify-", dir=str(temp_root)))))
     try:
+        # 0. Run R05-04 30x Isolated Matrix FIRST so results are always persisted and logged
+        matrix_ok = True
+        if args.matrix_report is not None:
+            m_count = args.matrix_count
+            print(f"[R05-04] Starting {m_count}x isolated matrix (IPv4, IPv6, Python source, PyInstaller sidecar)...", flush=True)
+            matrix: dict[str, Any] = {
+                "environment": args.env_label,
+                "github_actions": os.environ.get("GITHUB_ACTIONS") == "true",
+                "count_per_target": m_count,
+                "http_ipv4": probe_http_control(socket.AF_INET, m_count),
+                "http_ipv6": probe_http_control(socket.AF_INET6, m_count),
+                "python_source_backend": probe_sidecar_repeated(
+                    "python_source_backend",
+                    [sys.executable, "-m", "backend.tauri_sidecar"],
+                    m_count,
+                    REPO_ROOT,
+                ),
+                "pyinstaller_sidecar": probe_sidecar_repeated(
+                    "pyinstaller_sidecar",
+                    [str(args.sidecar)],
+                    m_count,
+                    REPO_ROOT,
+                ),
+            }
+            if args.tauri_release_dir is not None and (args.tauri_release_dir / "heretic-studio.exe").is_file() and (args.tauri_release_dir / "heretic-studio-backend.exe").is_file():
+                print(f"[R05-04] Probing Tauri Release ({m_count}x) from {args.tauri_release_dir}...", flush=True)
+                matrix["tauri_release"] = verify_installed_app_cycle(
+                    args.tauri_release_dir,
+                    repeat_launches=m_count,
+                    require_uninstaller=False,
+                    run_job_object_test=False,
+                )
+            args.matrix_report.parent.mkdir(parents=True, exist_ok=True)
+            args.matrix_report.write_text(json.dumps(matrix, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            summary = {
+                k: {sk: sv for sk, sv in v.items() if sk != "runs"}
+                for k, v in matrix.items()
+                if isinstance(v, dict)
+            }
+            print("=== R05-04 WINDOWS 30X ISOLATED MATRIX SUMMARY ===", flush=True)
+            print(json.dumps(summary, indent=2, ensure_ascii=False), flush=True)
+            matrix_ok = all(
+                matrix[k]["failed"] == 0
+                for k in ("http_ipv4", "http_ipv6", "python_source_backend", "pyinstaller_sidecar")
+            ) and (
+                "tauri_release" not in matrix or matrix["tauri_release"]["launch_failed"] == 0
+            )
+
         # 1. Premium Installer (/S /D=...) full install -> runtime -> force-kill -> uninstall
         prem_dir = base_tmp / "PremiumSilentInstall"
+        print(f"[R05-05] Installing Premium Installer silently to {prem_dir}...", flush=True)
         prem_rc = subprocess.run([str(args.installer), "/S", f"/D={prem_dir}"], timeout=90).returncode
         if prem_rc != 0:
             raise RuntimeError(f"Premium installer silent install failed: rc={prem_rc}")
@@ -591,6 +710,7 @@ def main() -> int:
 
         # 2. Direct NSIS Installer (/S /D=...) separate verification
         nsis_dir = base_tmp / "NsisSilentInstall"
+        print(f"[R05-05] Installing NSIS Installer silently to {nsis_dir}...", flush=True)
         nsis_rc = subprocess.run([str(args.nsis), "/S", f"/D={nsis_dir}"], timeout=90).returncode
         if nsis_rc != 0:
             raise RuntimeError(f"NSIS installer silent install failed: rc={nsis_rc}")
@@ -622,46 +742,8 @@ def main() -> int:
 
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(install_report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        print("=== R05-05 WINDOWS INSTALL REPORT ===")
-        print(json.dumps(install_report, indent=2, ensure_ascii=False))
-
-        # 3. Optional R05-04 30x Isolated Matrix
-        matrix_ok = True
-        if args.matrix_report is not None:
-            m_count = args.matrix_count
-            matrix: dict[str, Any] = {
-                "environment": args.env_label,
-                "github_actions": os.environ.get("GITHUB_ACTIONS") == "true",
-                "count_per_target": m_count,
-                "http_ipv4": probe_http_control(socket.AF_INET, m_count),
-                "http_ipv6": probe_http_control(socket.AF_INET6, m_count),
-                "python_source_backend": probe_sidecar_repeated(
-                    "python_source_backend",
-                    [sys.executable, "-m", "backend.tauri_sidecar"],
-                    m_count,
-                    REPO_ROOT,
-                ),
-                "pyinstaller_sidecar": probe_sidecar_repeated(
-                    "pyinstaller_sidecar",
-                    [str(args.sidecar)],
-                    m_count,
-                    REPO_ROOT,
-                ),
-            }
-            # Strip per-run arrays from stdout summary while keeping full JSON in file
-            args.matrix_report.parent.mkdir(parents=True, exist_ok=True)
-            args.matrix_report.write_text(json.dumps(matrix, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            summary = {
-                k: {sk: sv for sk, sv in v.items() if sk != "runs"}
-                for k, v in matrix.items()
-                if isinstance(v, dict)
-            }
-            print("=== R05-04 WINDOWS 30X ISOLATED MATRIX SUMMARY ===")
-            print(json.dumps(summary, indent=2, ensure_ascii=False))
-            matrix_ok = all(
-                matrix[k]["failed"] == 0
-                for k in ("http_ipv4", "http_ipv6", "python_source_backend", "pyinstaller_sidecar")
-            )
+        print("=== R05-05 WINDOWS INSTALL REPORT ===", flush=True)
+        print(json.dumps(install_report, indent=2, ensure_ascii=False), flush=True)
 
         return 0 if (install_report["status"] == "PASS" and matrix_ok) else 1
     finally:

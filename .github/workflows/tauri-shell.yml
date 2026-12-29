@@ -208,6 +208,7 @@ jobs:
             --installer "$BOOT_BIN" \
             --nsis "$NSIS_EXE" \
             --sidecar "$SIDECAR_BIN" \
+            --tauri-release-dir "src-tauri/target/release" \
             --matrix-count 30 \
             --installed-repeats 30 \
             --env-label "github_actions_windows_latest_isolated" \
