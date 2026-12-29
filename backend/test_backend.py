@@ -123,8 +123,35 @@ class TestConfigAndSafety(unittest.TestCase):
             modifier="ARA",
             scorers=["BERTClassifier", "KLDivergence"],
         )
-        self.assertIn('model = "Qwen/Qwen3-4B-Instruct-2507"', build_toml(cfg))
-        self.assertIn("--n-trials", build_argv(cfg))
+        toml_out = build_toml(cfg)
+        argv_out = build_argv(cfg)
+        self.assertIn('model = "Qwen/Qwen3-4B-Instruct-2507"', toml_out)
+        self.assertIn("[[modifiers]]", toml_out)
+        self.assertIn('plugin = "heretic.modifiers.ara.ARA"', toml_out)
+        self.assertIn("[[scorers]]", toml_out)
+        self.assertIn('plugin = "heretic.scorers.bert_classifier.BERTClassifier"', toml_out)
+        self.assertIn("--model", argv_out)
+        self.assertIn("--n-trials", argv_out)
+
+    def test_windows_local_model_path_and_non_interactive_flags(self) -> None:
+        cfg = HereticConfigRequest(
+            model=r"C:\models\SmolLM2-135M",
+            n_trials=2,
+            n_startup_trials=2,
+            checkpoint_action="restart",
+            trial_index=0,
+            model_action="save",
+            save_directory=r"C:\tmp\heretic-out",
+            export_strategy="merge",
+        )
+        argv_out = build_argv(cfg)
+        self.assertIn("--model", argv_out)
+        self.assertIn(r"C:\models\SmolLM2-135M", argv_out)
+        self.assertIn("--checkpoint-action", argv_out)
+        self.assertIn("--trial-index", argv_out)
+        self.assertIn("--model-action", argv_out)
+        self.assertIn("--save-directory", argv_out)
+        self.assertIn("--export-strategy", argv_out)
 
     def test_shell_injection_characters_rejected(self) -> None:
         with self.assertRaises(ValueError):

@@ -10,11 +10,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
 import platform
 import shutil
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -45,11 +48,19 @@ from .security import (
 from .updater import UpdateChecker
 from .vault import SecretVault
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    yield
+    if not await asyncio.to_thread(job_manager.stop_active_job):
+        logging.getLogger(__name__).error("Active job did not clean up before backend shutdown.")
+
+
 app = FastAPI(
     title="Heretic Studio Local Bridge",
     version=APP_VERSION,
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
+    lifespan=_lifespan,
 )
 
 app.add_middleware(SecurityHeadersMiddleware)

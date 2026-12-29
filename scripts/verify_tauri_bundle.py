@@ -196,10 +196,10 @@ def verify_windows(release: Path) -> int:
         byte_hit = SIDECAR_NAME.encode("utf-8") in blob or utf16 in blob
         if not nsi_hit and not byte_hit:
             return _fail(f"{installer} has no {SIDECAR_NAME} NSIS script entry or filename")
-        inst_arch = detect_binary_arch(installer)
+        if blob[:2] != b"MZ":
+            return _fail(f"{installer} is not a Windows PE installer executable")
         print(f"nsis={installer}")
         print(f"nsis_size={installer.stat().st_size}")
-        print(f"nsis_header_arch={inst_arch}")
         print(f"nsis_script={nsi_hit or 'embedded-name'}")
         print(f"nsis_name_in_installer={str(byte_hit).lower()}")
     return 0

@@ -71,6 +71,14 @@ class HereticConfigRequest(BaseModel):
     kernel_strength: float = Field(default=0.85, ge=0.1, le=2.0)
     norm_preservation: bool = True
     system_prompt: str = Field(default="", max_length=8000)
+    n_startup_trials: int | None = Field(default=None, ge=0, le=2000)
+    max_response_length: int | None = Field(default=None, ge=1, le=4096)
+    study_checkpoint_dir: str | None = Field(default=None, max_length=512)
+    checkpoint_action: Literal["continue", "restart"] | None = None
+    trial_index: int | None = Field(default=None, ge=0, le=2000)
+    model_action: Literal["save", "upload"] | None = None
+    save_directory: str | None = Field(default=None, max_length=512)
+    export_strategy: Literal["merge", "adapter"] | None = None
 
     @field_validator("model")
     @classmethod
@@ -80,10 +88,22 @@ class HereticConfigRequest(BaseModel):
             raise ValueError("Model ID or local path cannot be empty.")
         if any(ch in cleaned for ch in ("\n", "\r", "\x00", ";", "&", "|", "`")):
             raise ValueError("Model identifier contains disallowed control characters.")
-        if "/" not in cleaned and not cleaned.startswith("."):
+        if "/" not in cleaned and "\\" not in cleaned and not cleaned.startswith("."):
             raise ValueError(
                 "Use a Hugging Face model ID (e.g., org/model) or relative/local path."
             )
+        return cleaned
+
+    @field_validator("save_directory", "study_checkpoint_dir")
+    @classmethod
+    def validate_optional_dir_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if any(ch in cleaned for ch in ("\n", "\r", "\x00", ";", "&", "|", "`")):
+            raise ValueError("Directory path contains disallowed control characters.")
         return cleaned
 
     @field_validator("scorers")

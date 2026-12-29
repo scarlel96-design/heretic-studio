@@ -40,6 +40,7 @@ class _JobState:
     proc: subprocess.Popen[str] | None = None
     config_file: str | None = None
     lock: threading.RLock = field(default_factory=threading.RLock)
+    cleanup_done: threading.Event = field(default_factory=threading.Event)
 
 
 class JobManager:
@@ -56,11 +57,9 @@ class JobManager:
     def start_job(self, config: HereticConfigRequest, dry_run: bool = False) -> JobStatusResponse:
         with self._lock:
             if self._active_job_id:
-                active = self._jobs.get(self._active_job_id)
-                if active and active.status == "running":
-                    raise RuntimeError(
-                        f"A job is already running ({active.job_id}). Cancel it before starting a new one."
-                    )
+                raise RuntimeError(
+                    f"A job is running or cleaning up ({self._active_job_id}). Cancel it before starting a new one."
+                )
 
             job_id = uuid.uuid4().hex[:12]
             argv = build_argv(config)
@@ -78,6 +77,7 @@ class JobManager:
                     ),
                 )
                 self._append_log(job, f"[ERROR] {job.error}")
+                job.cleanup_done.set()
                 self._jobs[job_id] = job
                 return self._to_response(job)
 
@@ -111,52 +111,105 @@ class JobManager:
             if config.system_prompt:
                 self._append_log(job, f"[DRY-RUN] System prompt check: {config.system_prompt}")
             self._append_log(job, "[DRY-RUN] Complete. No subprocess was spawned.")
-            with job.lock:
-                job.status = "completed"
-                job.exit_code = 0
-                job.finished_at = _now_iso()
+            self._finish_job(job, 0)
         finally:
             self._cleanup_job_resources(job)
 
     def _run_subprocess(self, job: _JobState) -> None:
-        with job.lock:
-            if job.status == "cancelled":
-                self._cleanup_job_resources(job)
-                return
         env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["NO_COLOR"] = "1"
+        env["TERM"] = "dumb"
         if job.config_file:
             env["HERETIC_CONFIG_FILE"] = job.config_file
+        popen_kwargs: dict[str, object] = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.STDOUT,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "bufsize": 1,
+            "shell": False,
+            "env": env,
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            popen_kwargs["start_new_session"] = True
+        proc: subprocess.Popen[str] | None = None
         try:
-            proc = subprocess.Popen(
-                job.argv,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-                shell=False,
-                env=env,
-            )
+            with job.lock:
+                if job.status == "cancelled":
+                    return
+            proc = subprocess.Popen(job.argv, **popen_kwargs)  # type: ignore[arg-type]
             with job.lock:
                 job.proc = proc
+                cancelled = job.status == "cancelled"
+            if cancelled:
+                self._stop_process(job, proc)
             self._append_log(job, f"[INFO] Started process PID {proc.pid}")
             if proc.stdout:
                 for raw_line in proc.stdout:
                     self._append_log(job, raw_line)
             code = proc.wait()
-            with job.lock:
-                job.exit_code = code
-                if job.status != "cancelled":
-                    job.status = "completed" if code == 0 else "failed"
-                job.finished_at = _now_iso()
             self._append_log(job, f"[INFO] Process exited with code {code}")
+            self._finish_job(job, code)
         except Exception:
             with job.lock:
-                job.status = "failed"
-                job.error = "Subprocess execution failed. Check local environment and CLI setup."
-                job.finished_at = _now_iso()
-            self._append_log(job, f"[ERROR] {job.error}")
+                if job.status == "running":
+                    job.status = "failed"
+                    job.error = "Subprocess execution failed. Check local environment and CLI setup."
+                    job.finished_at = _now_iso()
+                    job.logs.append(f"[ERROR] {job.error}")
+                    failed = True
+                else:
+                    failed = False
+            if failed and proc is not None:
+                self._stop_process(job, proc)
         finally:
-            self._cleanup_job_resources(job)
+            try:
+                if proc is not None and proc.stdout is not None:
+                    proc.stdout.close()
+            finally:
+                self._cleanup_job_resources(job)
+
+    @staticmethod
+    def _finish_job(job: _JobState, code: int) -> None:
+        with job.lock:
+            job.exit_code = code
+            if job.status == "running":
+                job.status = "completed" if code == 0 else "failed"
+                if code != 0 and not job.error:
+                    job.error = f"Heretic CLI exited with non-zero code {code}."
+                job.finished_at = _now_iso()
+
+    def _stop_process(self, job: _JobState, proc: subprocess.Popen[str]) -> None:
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    if os.name == "nt" and isinstance(getattr(proc, "pid", None), int):
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                            check=False,
+                            capture_output=True,
+                        )
+                    proc.kill()
+                    proc.wait()
+                else:
+                    # On Windows, ensure any child worker processes spawned by the CLI are also cleaned up.
+                    if os.name == "nt" and isinstance(getattr(proc, "pid", None), int) and isinstance(proc, subprocess.Popen):
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                            check=False,
+                            capture_output=True,
+                        )
+        except OSError:
+            self._append_log(job, "[ERROR] Could not stop the subprocess.")
 
     def _cleanup_job_resources(self, job: _JobState) -> None:
         if job.config_file and os.path.exists(job.config_file):
@@ -167,29 +220,29 @@ class JobManager:
         with self._lock:
             if self._active_job_id == job.job_id:
                 self._active_job_id = None
+        job.cleanup_done.set()
 
     def cancel_job(self, job_id: str) -> JobStatusResponse:
         job = self._get_job(job_id)
         with job.lock:
-            if job.status != "running":
-                already_done = True
-                proc = None
-            else:
-                already_done = False
+            proc = None
+            if job.status == "running":
                 job.status = "cancelled"
+                job.finished_at = _now_iso()
+                job.logs.append("[INFO] Cancellation requested by user.")
                 proc = job.proc
-        if already_done:
-            return self._to_response(job)
-        self._append_log(job, "[INFO] Cancellation requested by user.")
-        if proc and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-        with job.lock:
-            job.finished_at = _now_iso()
+        if proc is not None:
+            threading.Thread(target=self._stop_process, args=(job, proc), daemon=True).start()
         return self._to_response(job)
+
+    def stop_active_job(self) -> bool:
+        """Cancel the active job and wait for its worker to release resources."""
+        with self._lock:
+            job = self._jobs.get(self._active_job_id) if self._active_job_id else None
+        if job is None:
+            return True
+        self.cancel_job(job.job_id)
+        return job.cleanup_done.wait(6)
 
     def get_status(self, job_id: str) -> JobStatusResponse:
         return self._to_response(self._get_job(job_id))

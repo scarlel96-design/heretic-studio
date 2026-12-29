@@ -410,33 +410,54 @@ def main() -> int:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
+                start_new_session=True,
             )
             ai_pids, ai_port = _wait_for_sidecar(timeout=45.0)
             if not ai_pids or not ai_port:
                 err_tail = ""
                 if ai_proc.poll() is not None and ai_proc.stderr:
                     err_tail = ai_proc.stderr.read()[-1000:]
-                ai_proc.kill()
+                try:
+                    os.killpg(ai_proc.pid, signal.SIGKILL)
+                except OSError:
+                    ai_proc.kill()
                 raise RuntimeError(f"AppImage failed to start listening sidecar. pids={ai_pids} port={ai_port} stderr={err_tail}")
             time.sleep(2.0)
             ai_x11 = _check_x11_windows(display)
             ai_health, _, _ = _http_request(ai_port, "GET", "/api/health")
-            ai_proc.send_signal(signal.SIGTERM)
+            # AppImage with APPIMAGE_EXTRACT_AND_RUN=1 spawns a child heretic-studio process;
+            # signal the AppImage process group (and child app) so the real app shuts down cleanly.
+            app_child_pids = _find_pids_by_name(MAIN_BIN_NAME)
+            for cpid in app_child_pids:
+                try:
+                    os.kill(cpid, signal.SIGTERM)
+                except OSError:
+                    pass
+            try:
+                os.killpg(ai_proc.pid, signal.SIGTERM)
+            except OSError:
+                ai_proc.send_signal(signal.SIGTERM)
             try:
                 ai_exit = ai_proc.wait(timeout=15)
             except subprocess.TimeoutExpired:
-                ai_proc.kill()
+                try:
+                    os.killpg(ai_proc.pid, signal.SIGKILL)
+                except OSError:
+                    ai_proc.kill()
                 ai_exit = ai_proc.wait(timeout=5)
+            ai_leftover_app = _wait_for_no_procs(MAIN_BIN_NAME, timeout=10.0)
             ai_leftover = _wait_for_no_procs(SIDECAR_NAME, timeout=12.0)
             checks["appimage_runtime"] = {
+                "app_child_pids": app_child_pids,
                 "sidecar_pids": ai_pids,
                 "sidecar_port": ai_port,
                 "health_status": ai_health,
                 "x11_xvfb": ai_x11,
                 "sigterm_exit_code": ai_exit,
+                "leftover_app_pids": ai_leftover_app,
                 "leftover_sidecar_pids": ai_leftover,
             }
-            if ai_health != 200 or ai_leftover or not ai_x11["window_found"]:
+            if ai_health != 200 or ai_leftover or ai_leftover_app or not ai_x11["window_found"]:
                 raise RuntimeError(f"AppImage runtime check failed: {checks['appimage_runtime']}")
     finally:
         xvfb.terminate()

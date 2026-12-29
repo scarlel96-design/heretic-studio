@@ -494,7 +494,7 @@ const APP_VERSION = '0.4.0-rc.1';
       privacyBlur: false,
       reduceMotion: false,
       themePref: 'system', // 'light' | 'dark' | 'system'
-      langPref: 'auto',    // 'auto' | 'ko-KR' | 'en' | 'ja'
+      langPref: 'en',    // 'en' default | 'auto' | 'ko-KR' | 'ja' | 'zh-CN' | 'de' | 'es' | 'fr' | 'pt-BR'
       trials: [],
       selectedTrialId: null,
       backendConnected: false,
@@ -534,10 +534,16 @@ const APP_VERSION = '0.4.0-rc.1';
 
     function resolveLang() {
       if (state.langPref !== 'auto' && LOCALES[state.langPref]) return state.langPref;
-      const nav = (navigator.language || 'ko-KR').toLowerCase();
+      if (state.langPref !== 'auto') return 'en';
+      const nav = (navigator.language || 'en').toLowerCase();
+      if (nav.startsWith('ko')) return 'ko-KR';
       if (nav.startsWith('ja')) return 'ja';
-      if (nav.startsWith('en')) return 'en';
-      return 'ko-KR';
+      if (nav.startsWith('zh')) return LOCALES['zh-CN'] ? 'zh-CN' : 'en';
+      if (nav.startsWith('de')) return LOCALES['de'] ? 'de' : 'en';
+      if (nav.startsWith('es')) return LOCALES['es'] ? 'es' : 'en';
+      if (nav.startsWith('fr')) return LOCALES['fr'] ? 'fr' : 'en';
+      if (nav.startsWith('pt')) return LOCALES['pt-BR'] ? 'pt-BR' : 'en';
+      return 'en';
     }
 
     const SUPPORTED_LOCALES = ['ko-KR', 'en', 'ja', 'zh-CN', 'de', 'es', 'fr', 'pt-BR'];
@@ -660,7 +666,17 @@ const APP_VERSION = '0.4.0-rc.1';
     }
 
     function buildToml() {
-      const scorersArr = Array.from(state.activeScorers).map(s => `"${escapeTomlString(s)}"`).join(', ');
+      const modifierPlugins = {
+        ARA: 'heretic.modifiers.ara.ARA',
+        Abliteration: 'heretic.modifiers.abliteration.Abliteration',
+      };
+      const scorerPlugins = {
+        BERTClassifier: ['heretic.scorers.bert_classifier.BERTClassifier', 'minimize'],
+        KeywordRate: ['heretic.scorers.keyword_rate.KeywordRate', 'minimize'],
+        KLDivergence: ['heretic.scorers.kl_divergence.KLDivergence', 'minimize'],
+        ResponseLength: ['heretic.scorers.response_length.ResponseLength', 'minimize'],
+        BenchmarkScore: ['heretic.scorers.benchmark_score.BenchmarkScore', 'maximize'],
+      };
       const lines = [
         `# Heretic Studio v${APP_VERSION} (Heretic v2.x schema)`,
         `# Note: Heretic 1.x config files are NOT compatible with 2.x.`,
@@ -669,21 +685,28 @@ const APP_VERSION = '0.4.0-rc.1';
         `quantization = "${state.quantBnb4 ? 'bnb_4bit' : 'none'}"`,
         `batch_size = ${state.batchSize}`,
         `n_trials = ${state.nTrials}`,
-        ``,
-        `modifiers = ["${state.modifier}"]`,
-        `scorers = [${scorersArr}]`,
       ];
       if (state.systemPrompt.trim()) lines.push(`system_prompt = "${escapeTomlString(state.systemPrompt.trim())}"`);
+      lines.push('', '[[modifiers]]', `plugin = "${modifierPlugins[state.modifier] || modifierPlugins.ARA}"`);
+      state.activeScorers.forEach(s => {
+        const entry = scorerPlugins[s];
+        if (entry) {
+          lines.push('', '[[scorers]]', `plugin = "${entry[0]}"`, `optimization = "${entry[1]}"`);
+        }
+      });
       lines.push('', `[modifier.${state.modifier}]`);
-      if (state.modifier === 'ARA') lines.push(`rank_scale = ${state.kernelStrength.toFixed(2)}`);
-      else { lines.push(`ablation_weight_scale = ${state.kernelStrength.toFixed(2)}`); lines.push('norm_preservation = true'); }
-      state.activeScorers.forEach(s => lines.push('', `[scorer.${s}]`, 'enabled = true'));
+      if (state.modifier === 'ARA') {
+        const loraRank = Math.max(4, Math.min(128, Math.round(50 * state.kernelStrength)));
+        lines.push(`lora_rank = ${loraRank}`, 'preserve_row_magnitudes = true');
+      } else {
+        lines.push('row_normalization = "pre"');
+      }
       return lines.join('\n');
     }
 
     function buildCliCommand() {
       const m = state.model.trim() || 'Qwen/Qwen3-4B-Instruct-2507';
-      const parts = [`HERETIC_CONFIG_FILE=config.toml heretic "${m}"`, `  --n-trials ${state.nTrials}`];
+      const parts = [`HERETIC_CONFIG_FILE=config.toml heretic --model "${m}"`, `  --n-trials ${state.nTrials}`];
       if (state.quantBnb4) parts.push('  --quantization bnb_4bit');
       if (state.batchSize > 0) parts.push(`  --batch-size ${state.batchSize}`);
       return parts.join(' \\\n');
