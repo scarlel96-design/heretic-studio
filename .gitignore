@@ -5,4 +5,6 @@ frontend/dist/
 src-tauri/target/
 src-tauri/gen/
 src-tauri/binaries/
+installer-bootstrapper/target/
+installer-bootstrapper/gen/
 build/sidecar/

@@ -30,11 +30,18 @@ Always verify downloaded files against `SHA256SUMS.txt` before installation.
 ### Windows (`x86_64`)
 1. Verify SHA-256:
    ```powershell
-   Get-FileHash ".\Heretic Studio_<version>_x64-setup.exe" -Algorithm SHA256
+   Get-FileHash ".\Heretic Studio_<version>_x64-installer.exe" -Algorithm SHA256
    ```
-2. Run `Heretic Studio_<version>_x64-setup.exe`.
+2. Run **`Heretic Studio_<version>_x64-installer.exe`** (Recommended Premium Installer Bootstrapper) for the guided 7-step Light/Dark/System, 8-language installation experience with real SHA-256 payload verification and rollback protection.
+   - **Direct / Fallback NSIS Engine**: `Heretic Studio_<version>_x64-setup.exe` is also provided directly (and embedded inside `*-installer.exe`). If WebView2 Runtime is unavailable, `*-installer.exe` automatically falls back to the branded NSIS GUI (or force with `--force-nsis-gui`).
+   - **Silent Install / Uninstall** (both EXEs support identical NSIS flags):
+     ```powershell
+     & ".\Heretic Studio_<version>_x64-installer.exe" /S /D=C:\Path\To\Heretic Studio
+     # Uninstall silently without deleting %USERPROFILE%\.heretic_studio user data:
+     & "C:\Path\To\Heretic Studio\uninstall.exe" /S
+     ```
 3. Because this release is **unsigned**, Windows SmartScreen may show *"Windows protected your PC"*. Click **More info** → **Run anyway** only after verifying the SHA-256 digest.
-4. Launch **Heretic Studio** from the Start Menu or install directory. Uninstall cleanly via **Settings → Apps → Installed apps**.
+4. Launch **Heretic Studio** from the Start Menu or install directory. Uninstall cleanly via **Settings → Apps → Installed apps** (single Add/Remove Programs entry, single `uninstall.exe`).
 
 ### Linux (`x86_64`)
 - **Debian / Ubuntu (`.deb`)**:

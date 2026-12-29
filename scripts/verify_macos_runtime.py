@@ -241,7 +241,7 @@ def main() -> int:
 
     attached = False
     try:
-        # 1. Mount DMG, extract APP, unmount DMG
+        # 1. Mount DMG, verify branded background + Applications symlink, extract APP, unmount DMG
         att = _run(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(mount), str(args.dmg)])
         if att.returncode != 0:
             raise RuntimeError(f"hdiutil attach failed: {att.stderr}")
@@ -249,6 +249,25 @@ def main() -> int:
         mounted_apps = sorted(p for p in mount.glob("*.app") if p.is_dir())
         if not mounted_apps:
             raise RuntimeError(f"No .app found inside mounted DMG {args.dmg}")
+        bg_files = [
+            p.relative_to(mount).as_posix()
+            for p in mount.rglob("*")
+            if p.is_file() and (".background" in p.parts or p.name.endswith(".png"))
+        ]
+        apps_link = mount / "Applications"
+        apps_link_target = os.readlink(apps_link) if apps_link.is_symlink() else None
+        ds_store_exists = (mount / ".DS_Store").is_file()
+        dmg_bg_info: dict[str, object] = {
+            "background_files": bg_files,
+            "applications_symlink": apps_link.is_symlink(),
+            "applications_target": apps_link_target,
+            "ds_store_present": ds_store_exists,
+        }
+        if not bg_files:
+            raise RuntimeError(f"Branded DMG background image not found inside {args.dmg}")
+        if not apps_link.is_symlink():
+            raise RuntimeError(f"/Applications symlink missing inside {args.dmg}")
+
         app_dest = extracted_dir / mounted_apps[0].name
         shutil.copytree(mounted_apps[0], app_dest, symlinks=True)
         det = _run(["hdiutil", "detach", str(mount)])
@@ -259,6 +278,7 @@ def main() -> int:
             "attach_rc": att.returncode,
             "extracted_app": str(app_dest),
             "detach_rc": det.returncode,
+            "dmg_branding_layout": dmg_bg_info,
         }
 
         # 2. Mach-O arch, sidecar permissions, otool -L

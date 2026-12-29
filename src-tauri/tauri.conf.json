@@ -25,14 +25,61 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "shortDescription": "Security-hardened desktop GUI for Heretic v2.x",
+    "longDescription": "Heretic Studio provides a local-first, security-hardened desktop interface with bundled backend sidecar, 8 locales, and VRAM-aware model workflows for the external p-e-w/heretic v2.x CLI (AGPL-3.0-or-later).",
+    "category": "DeveloperTool",
+    "homepage": "https://github.com/scarlel96-design/heretic-studio",
+    "license": "AGPL-3.0-or-later",
     "externalBin": [
       "binaries/heretic-studio-backend"
     ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
+      "icons/256x256.png",
       "icons/icon.ico",
       "icons/icon.icns"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "installer-assets/nsis-header.bmp",
+        "sidebarImage": "installer-assets/nsis-sidebar.bmp",
+        "languages": [
+          "English",
+          "Korean",
+          "Japanese",
+          "SimpChinese",
+          "German",
+          "Spanish",
+          "French",
+          "PortugueseBR"
+        ],
+        "displayLanguageSelector": false
+      }
+    },
+    "macOS": {
+      "dmg": {
+        "background": "installer-assets/dmg-background.png",
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 210
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 210
+        }
+      }
+    },
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "priority": "optional"
+      }
+    }
   }
 }

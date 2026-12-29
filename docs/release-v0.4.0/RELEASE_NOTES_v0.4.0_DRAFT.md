@@ -1,6 +1,6 @@
 # Heretic Studio v0.4.0 — Release Notes (DRAFT — Pending Owner Approval)
 
-> **Status**: Draft candidate prepared from `v0.4.0-rc.1` (`agent/antigravity/HS-AG-R03`).  
+> **Status**: Draft candidate prepared from `v0.4.0-rc.1` (`agent/antigravity/HS-AG-R04`).  
 > **Release action**: Tagging, version promotion (`0.4.0-rc.1` → `0.4.0`), `main` merge, and GitHub Release publication are **NOT executed** until explicit owner approval.  
 > **License**: **AGPL-3.0-or-later** (inherited from upstream [p-e-w/heretic](https://github.com/p-e-w/heretic)).
 
@@ -27,9 +27,9 @@
 
 | Platform | Target Triple | Distribution Format | Signing / Notarization |
 | --- | --- | --- | --- |
-| Windows 10/11 (64-bit) | `x86_64-pc-windows-msvc` | NSIS Installer (`*_x64-setup.exe`) | Unsigned (SmartScreen warning expected) |
+| Windows 10/11 (64-bit) | `x86_64-pc-windows-msvc` | Premium Installer (`*_x64-installer.exe`) & Branded NSIS (`*_x64-setup.exe`) | Unsigned (SmartScreen warning expected) |
 | Linux (64-bit) | `x86_64-unknown-linux-gnu` | Debian Package (`*_amd64.deb`) & AppImage (`*_amd64.AppImage`) | Unsigned (SHA-256 verified) |
-| macOS (Apple Silicon) | `aarch64-apple-darwin` | Disk Image (`*_aarch64.dmg`) & App Bundle (`Heretic Studio.app.tar.gz`) | Ad-hoc linker-signed, Not notarized (Gatekeeper warning expected) |
+| macOS (Apple Silicon) | `aarch64-apple-darwin` | Branded Disk Image (`*_aarch64.dmg`) & App Bundle (`Heretic Studio.app.tar.gz`) | Ad-hoc linker-signed, Not notarized (Gatekeeper warning expected) |
 
 ---
 
@@ -46,7 +46,9 @@
 - Fixed Windows UTF-8 subprocess streaming (`PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`, `stdin=DEVNULL`) to prevent cp949 crashes on Rich Unicode output.
 - Allowed Windows local model paths (`\`) in `HereticConfigRequest` while retaining strict shell-metacharacter rejection.
 
-### UI / i18n / Packaging
+### UI / i18n / Packaging & Premium Installer (R04)
+- Added native Windows Premium Installer Bootstrapper (`installer-bootstrapper/` → `Heretic Studio_<version>_x64-installer.exe`) wrapping the verified Tauri v2 NSIS engine with compile-time SHA-256 verification, 7-step guided UX, Light/Dark/System live theme switching, 8-language support, Open UI accessible dialogs, `prefers-reduced-motion` support, automatic WebView2-missing fallback to branded NSIS GUI, and `/S /D=...` silent compatibility while preserving a single Add/Remove Programs entry and single `uninstall.exe`.
+- Upgraded cross-platform distribution branding (`scripts/generate_installer_assets.py`): custom cobalt/obsidian Windows NSIS sidebar (`164×314`) and header (`150×57`) BMPs, custom macOS Apple Silicon DMG drag-to-Applications background (`660×400`), and enhanced Linux DEB metadata + `256×256` brand icon + unified first-run `#setup` screen.
 - Fixed default locale fallback in `studio.ts` and `heretic_studio.html` so fresh sessions default to English (`en`) and `auto` maps all 8 locales with English fallback.
 - Unified runtime status rendering (`renderRuntimeStatus()`) so language switching preserves active/completed/error job state.
 - Removed unused `src-tauri/ci-skip-before-build.json` workaround after verifying default-config 3-OS Tauri builds.
@@ -57,7 +59,8 @@
 
 Final release filenames (for proposed `v0.4.0`, verified at RC `0.4.0-rc.1` SHA-256 in `SHA256SUMS-release-rc1.txt`):
 
-- `Heretic Studio_<version>_x64-setup.exe` (Windows x86_64 NSIS)
+- `Heretic Studio_<version>_x64-installer.exe` (Windows x86_64 Premium Installer Bootstrapper)
+- `Heretic Studio_<version>_x64-setup.exe` (Windows x86_64 Branded NSIS Installer)
 - `Heretic Studio_<version>_amd64.deb` (Linux x86_64 Debian/Ubuntu)
 - `Heretic Studio_<version>_amd64.AppImage` (Linux x86_64 portable AppImage)
 - `Heretic Studio_<version>_aarch64.dmg` (macOS Apple Silicon DMG)

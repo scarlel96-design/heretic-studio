@@ -266,6 +266,7 @@ def main() -> int:
     parser.add_argument("--deb", type=Path, required=True)
     parser.add_argument("--appimage", type=Path, default=None)
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--screenshot", type=Path, default=None)
     args = parser.parse_args()
 
     report: dict[str, object] = {
@@ -282,13 +283,23 @@ def main() -> int:
     if not pkg_name:
         raise RuntimeError(f"Could not read Package name from {args.deb}")
 
-    # 1. Install .deb
+    # 1. Inspect DEB metadata & install .deb
+    deb_info_proc = _run(["dpkg-deb", "-I", str(args.deb)])
+    deb_meta_lines = [l.strip() for l in deb_info_proc.stdout.splitlines() if l.strip()]
     inst = _run(["sudo", "dpkg", "-i", str(args.deb)])
     if inst.returncode != 0:
         fix = _run(["sudo", "apt-get", "install", "-f", "-y"])
         if fix.returncode != 0:
             raise RuntimeError(f"dpkg -i failed: {inst.stderr}\napt-get -f failed: {fix.stderr}")
-    checks["deb_install"] = {"package": pkg_name, "returncode": inst.returncode}
+    desktop_files = [str(p) for p in Path("/usr/share/applications").glob("*heretic*")]
+    icon_files = [str(p) for p in Path("/usr/share/icons").rglob("*heretic*")] if Path("/usr/share/icons").exists() else []
+    checks["deb_install"] = {
+        "package": pkg_name,
+        "returncode": inst.returncode,
+        "metadata_sample": deb_meta_lines[:20],
+        "desktop_files": desktop_files,
+        "icon_files": icon_files,
+    }
 
     # 2. Verify installed binaries, arch, perms, WebKitGTK ldd
     main_bin = Path(f"/usr/bin/{MAIN_BIN_NAME}")
@@ -353,6 +364,11 @@ def main() -> int:
 
         time.sleep(2.0)
         x11_info = _check_x11_windows(display)
+        if args.screenshot and x11_info.get("window_found"):
+            args.screenshot.parent.mkdir(parents=True, exist_ok=True)
+            cap = _run(["import", "-window", "root", str(args.screenshot)], env=app_env)
+            x11_info["screenshot_rc"] = cap.returncode
+            x11_info["screenshot_saved"] = args.screenshot.is_file() and args.screenshot.stat().st_size > 0
         api_sec = _check_api_security(port)
 
         # Graceful SIGTERM
