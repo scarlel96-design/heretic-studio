@@ -1194,7 +1194,10 @@ mod tests {
         assert!(validate_path_string("C:\\Windows\\Heretic").is_err());
         assert!(validate_path_string("C:\\Users\\Test\\..\\Escape").is_err());
         assert!(validate_path_string("C:\\Users\\Test|Bad").is_err());
+        #[cfg(windows)]
         assert!(validate_path_string("C:\\Users\\홍길동\\Heretic Studio 설치").is_ok());
+        #[cfg(not(windows))]
+        assert!(validate_path_string("/tmp/홍길동/Heretic Studio 설치").is_ok());
     }
 
     #[test]

@@ -16,6 +16,7 @@
   "bundle": {
     "active": false,
     "icon": [
+      "../src-tauri/icons/256x256.png",
       "../src-tauri/icons/icon.ico"
     ]
   }
