@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - "tauri/**"
+      - "agent/**"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -36,13 +38,15 @@ jobs:
       - name: Install frontend packages
         run: npm --prefix frontend ci
 
-      - name: Backend tests
+      - name: Backend and installer tests
         run: |
           python -m pip install -r backend/requirements.txt
-          python -m unittest backend/test_backend.py -v
+          python -m unittest backend/test_backend.py installer/test_installer.py -v
 
-      - name: Frontend build
-        run: npm --prefix frontend run build
+      - name: Frontend unit tests and production build
+        run: |
+          node --test frontend/test/backend-session.test.mjs frontend/test/studio-runtime.test.mjs
+          npm --prefix frontend run build
 
       # tauri-build exits when binaries/heretic-studio-backend-<triple> is missing.
       - name: Install PyInstaller
@@ -51,7 +55,7 @@ jobs:
       - name: Build Python sidecar
         run: python scripts/build_sidecar.py --mode onefile
 
-      - name: Verify externalBin sidecar
+      - name: Verify externalBin sidecar and architecture
         run: python scripts/verify_external_bin.py --expect-triple x86_64-unknown-linux-gnu
 
       - name: Cargo test
@@ -74,21 +78,21 @@ jobs:
           - name: linux-x86_64
             os: ubuntu-latest
             platform: linux
-            bundles: deb
+            bundles: deb,appimage
             triple: x86_64-unknown-linux-gnu
-            timeout_minutes: 40
+            timeout_minutes: 45
           - name: windows-x86_64
             os: windows-latest
             platform: windows
             bundles: nsis
             triple: x86_64-pc-windows-msvc
-            timeout_minutes: 40
+            timeout_minutes: 45
           - name: macos-arm64
             os: macos-latest
             platform: macos
             bundles: app,dmg
             triple: aarch64-apple-darwin
-            timeout_minutes: 40
+            timeout_minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -118,11 +122,14 @@ jobs:
             exit 1
           fi
 
-      - name: Install Linux bundle libraries
+      - name: Install Linux bundle and Xvfb runtime libraries
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf build-essential file libxdo-dev libssl-dev
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf build-essential file libxdo-dev libssl-dev \
+            xvfb xdotool x11-utils iproute2
 
       - name: Install frontend packages
         run: npm --prefix frontend ci
@@ -133,7 +140,7 @@ jobs:
       - name: Build Python sidecar
         run: python scripts/build_sidecar.py --mode onefile
 
-      - name: Verify externalBin sidecar
+      - name: Verify externalBin sidecar and architecture
         run: python scripts/verify_external_bin.py --expect-triple ${{ matrix.triple }}
 
       - name: Run sidecar outside the repository
@@ -141,6 +148,9 @@ jobs:
 
       - name: Build Tauri bundle (default config)
         working-directory: src-tauri
+        env:
+          NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: npx --yes @tauri-apps/cli@2 build --bundles "${{ matrix.bundles }}"
 
       - name: Verify frontend/dist exists
@@ -149,12 +159,38 @@ jobs:
           set -euo pipefail
           test -f frontend/dist/index.html || test -n "$(find frontend/dist -maxdepth 3 -name '*.html' -print -quit)"
 
-      - name: Verify bundle contains sidecar
+      - name: Verify bundle contains sidecar and matches architecture
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "dist-artifacts/${{ matrix.name }}"
-          python scripts/verify_tauri_bundle.py --platform ${{ matrix.platform }} | tee "dist-artifacts/${{ matrix.name }}/verify-bundle-${{ matrix.name }}.log"
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            python scripts/verify_tauri_bundle.py --platform linux --require-appimage | tee "dist-artifacts/${{ matrix.name }}/verify-bundle-${{ matrix.name }}.log"
+          else
+            python scripts/verify_tauri_bundle.py --platform ${{ matrix.platform }} | tee "dist-artifacts/${{ matrix.name }}/verify-bundle-${{ matrix.name }}.log"
+          fi
+
+      - name: Run real Linux DEB and AppImage verification under Xvfb (R03-02)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEB_FILE="$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' | head -n 1)"
+          APPIMAGE_FILE="$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' | head -n 1)"
+          python scripts/verify_linux_runtime.py \
+            --deb "$DEB_FILE" \
+            --appimage "$APPIMAGE_FILE" \
+            --report "dist-artifacts/${{ matrix.name }}/linux-runtime-report.json"
+
+      - name: Run real macOS ARM64 DMG/APP runtime verification (R03-03)
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          DMG_FILE="$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)"
+          python scripts/verify_macos_runtime.py \
+            --dmg "$DMG_FILE" \
+            --report "dist-artifacts/${{ matrix.name }}/macos-runtime-report.json"
 
       - name: Stage bundle artifacts and generate SHA-256 checksums
         shell: bash
@@ -169,6 +205,7 @@ jobs:
               ;;
             linux)
               cp src-tauri/target/release/bundle/deb/*.deb "$STAGE_DIR/"
+              cp src-tauri/target/release/bundle/appimage/*.AppImage "$STAGE_DIR/"
               ;;
             macos)
               cp src-tauri/target/release/bundle/dmg/*.dmg "$STAGE_DIR/"
