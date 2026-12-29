@@ -117,17 +117,24 @@ def _wait_for_no_procs(substr: str, timeout: float = 12.0) -> list[int]:
     return _find_pids_by_name(substr)
 
 
-def _check_x11_windows(display: str) -> dict[str, object]:
+def _check_x11_windows(display: str, timeout: float = 15.0) -> dict[str, object]:
     env = os.environ.copy()
     env["DISPLAY"] = display
-    xdotool = _run(["xdotool", "search", "--name", "Heretic Studio"], env=env)
-    win_ids = [line.strip() for line in xdotool.stdout.splitlines() if line.strip().isdigit()]
+    deadline = time.monotonic() + timeout
+    win_ids: list[str] = []
     geometry = ""
-    if win_ids:
-        geo = _run(["xdotool", "getwindowgeometry", win_ids[0]], env=env)
-        geometry = geo.stdout.strip()
-    xwininfo = _run(["xwininfo", "-root", "-tree"], env=env)
-    heretic_lines = [l.strip() for l in xwininfo.stdout.splitlines() if "heretic" in l.lower()]
+    heretic_lines: list[str] = []
+    while time.monotonic() < deadline:
+        xdotool = _run(["xdotool", "search", "--name", "Heretic Studio"], env=env)
+        win_ids = [line.strip() for line in xdotool.stdout.splitlines() if line.strip().isdigit()]
+        xwininfo = _run(["xwininfo", "-root", "-tree"], env=env)
+        heretic_lines = [l.strip() for l in xwininfo.stdout.splitlines() if "heretic" in l.lower()]
+        if win_ids or heretic_lines:
+            if win_ids:
+                geo = _run(["xdotool", "getwindowgeometry", win_ids[0]], env=env)
+                geometry = geo.stdout.strip()
+            break
+        time.sleep(0.5)
     return {
         "window_ids": win_ids,
         "window_found": bool(win_ids or heretic_lines),

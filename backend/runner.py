@@ -39,6 +39,7 @@ class _JobState:
     )
     proc: subprocess.Popen[str] | None = None
     config_file: str | None = None
+    shim_dir: str | None = None
     lock: threading.RLock = field(default_factory=threading.RLock)
     cleanup_done: threading.Event = field(default_factory=threading.Event)
 
@@ -123,6 +124,32 @@ class JobManager:
         env["TERM"] = "dumb"
         if job.config_file:
             env["HERETIC_CONFIG_FILE"] = job.config_file
+        if os.name == "nt":
+            try:
+                shim_dir = tempfile.mkdtemp(prefix="heretic_studio_shim_")
+                shim_file = Path(shim_dir) / "sitecustomize.py"
+                shim_code = (
+                    "try:\n"
+                    "    import prompt_toolkit.output.defaults as _pt_defaults\n"
+                    "    from prompt_toolkit.output import DummyOutput as _DummyOutput\n"
+                    "    from prompt_toolkit.output.win32 import NoConsoleScreenBufferError as _NoConsoleErr\n"
+                    "    _orig_create_output = _pt_defaults.create_output\n"
+                    "    def _safe_create_output(*args, **kwargs):\n"
+                    "        try:\n"
+                    "            return _orig_create_output(*args, **kwargs)\n"
+                    "        except _NoConsoleErr:\n"
+                    "            return _DummyOutput()\n"
+                    "    _pt_defaults.create_output = _safe_create_output\n"
+                    "except Exception:\n"
+                    "    pass\n"
+                )
+                atomic_write_restricted(shim_file, shim_code.encode("utf-8"), mode=0o600)
+                with job.lock:
+                    job.shim_dir = shim_dir
+                existing_pp = env.get("PYTHONPATH", "")
+                env["PYTHONPATH"] = shim_dir + (os.pathsep + existing_pp if existing_pp else "")
+            except OSError:
+                pass
         popen_kwargs: dict[str, object] = {
             "stdin": subprocess.DEVNULL,
             "stdout": subprocess.PIPE,
@@ -217,6 +244,8 @@ class JobManager:
                 os.remove(job.config_file)
             except OSError:
                 pass
+        if job.shim_dir and os.path.isdir(job.shim_dir):
+            shutil.rmtree(job.shim_dir, ignore_errors=True)
         with self._lock:
             if self._active_job_id == job.job_id:
                 self._active_job_id = None
