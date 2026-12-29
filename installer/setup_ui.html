@@ -375,6 +375,7 @@
       justify-content: flex-end;
       gap: 8px;
       flex-wrap: wrap;
+      flex: none;
       margin-top: auto;
       padding-top: 12px;
       border-top: 1px solid var(--border-hairline);
@@ -537,7 +538,7 @@
         license: "I agree to the GNU Affero General Public License, version 3 or any later version (AGPL-3.0-or-later).",
         attribution: "Upstream: p-e-w/heretic. heretic-llm is optional and is not vendored here.",
         unsigned: "Unsigned build. Windows SmartScreen and macOS Gatekeeper may ask for confirmation.",
-        next: "Continue", back: "Back", install: "Install", cancel: "Cancel",
+        next: "Continue", back: "Back", install: "Install", cancel: "Cancel", retry: "Retry",
         os: "Operating system", arch: "Architecture", python: "Python", disk: "Free disk",
         gpu: "GPU", vram: "VRAM", cuda: "CUDA", mps: "MPS",
         path: "Install location", desktop: "Desktop shortcut", startMenu: "Start menu", launcher: "App launcher",
@@ -571,7 +572,7 @@
         license: "GNU Affero General Public License 3판 또는 그 이후 버전(AGPL-3.0-or-later)에 동의합니다.",
         attribution: "출처: p-e-w/heretic. heretic-llm은 선택 사항이며 이 저장소에 포함하지 않습니다.",
         unsigned: "미서명 빌드입니다. Windows SmartScreen과 macOS Gatekeeper가 확인을 요청할 수 있습니다.",
-        next: "계속", back: "뒤로", install: "설치", cancel: "취소",
+        next: "계속", back: "뒤로", install: "설치", cancel: "취소", retry: "다시 시도",
         os: "운영 체제", arch: "아키텍처", python: "Python", disk: "디스크 여유",
         gpu: "GPU", vram: "VRAM", cuda: "CUDA", mps: "MPS",
         path: "설치 위치", desktop: "바탕화면 바로가기", startMenu: "시작 메뉴", launcher: "앱 런처",
@@ -605,7 +606,7 @@
         license: "GNU Affero General Public License バージョン3、またはそれ以降のバージョン（AGPL-3.0-or-later）に同意します。",
         attribution: "出典: p-e-w/heretic。heretic-llm は任意の外部 CLI です。",
         unsigned: "未署名ビルドです。Windows SmartScreen と macOS Gatekeeper が確認を求めることがあります。",
-        next: "続ける", back: "戻る", install: "インストール", cancel: "キャンセル",
+        next: "続ける", back: "戻る", install: "インストール", cancel: "キャンセル", retry: "再試行",
         os: "OS", arch: "アーキテクチャ", python: "Python", disk: "空き容量",
         gpu: "GPU", vram: "VRAM", cuda: "CUDA", mps: "MPS",
         path: "インストール先", desktop: "デスクトップ", startMenu: "スタートメニュー", launcher: "アプリランチャー",
@@ -639,7 +640,7 @@
         license: "我同意 GNU Affero 通用公共许可证第 3 版或任何后续版本（AGPL-3.0-or-later）。",
         attribution: "上游：p-e-w/heretic。heretic-llm 是可选的外部 CLI，不会被打包进来。",
         unsigned: "此构建未签名。Windows SmartScreen 和 macOS Gatekeeper 可能会要求确认。",
-        next: "继续", back: "返回", install: "安装", cancel: "取消",
+        next: "继续", back: "返回", install: "安装", cancel: "取消", retry: "重试",
         os: "操作系统", arch: "架构", python: "Python", disk: "可用磁盘",
         gpu: "GPU", vram: "VRAM", cuda: "CUDA", mps: "MPS",
         path: "安装位置", desktop: "桌面快捷方式", startMenu: "开始菜单", launcher: "应用启动器",
@@ -673,7 +674,7 @@
         license: "Ich akzeptiere die GNU Affero General Public License, Version 3 oder später (AGPL-3.0-or-later).",
         attribution: "Quelle: p-e-w/heretic. heretic-llm ist eine optionale externe CLI.",
         unsigned: "Unsignierter Build. Windows SmartScreen und macOS Gatekeeper können eine Bestätigung verlangen.",
-        next: "Weiter", back: "Zurück", install: "Installieren", cancel: "Abbrechen",
+        next: "Weiter", back: "Zurück", install: "Installieren", cancel: "Abbrechen", retry: "Erneut versuchen",
         os: "Betriebssystem", arch: "Architektur", python: "Python", disk: "Freier Speicher",
         gpu: "GPU", vram: "VRAM", cuda: "CUDA", mps: "MPS",
         path: "Installationsordner", desktop: "Desktopverknüpfung", startMenu: "Startmenü", launcher: "App-Starter",
@@ -707,7 +708,7 @@
         license: "Acepto la GNU Affero General Public License, versión 3 o posterior (AGPL-3.0-or-later).",
         attribution: "Origen: p-e-w/heretic. heretic-llm es una CLI externa opcional.",
         unsigned: "Compilación sin firmar. Windows SmartScreen y macOS Gatekeeper pueden pedir confirmación.",
-        next: "Continuar", back: "Atrás", install: "Instalar", cancel: "Cancelar",
+        next: "Continuar", back: "Atrás", install: "Instalar", cancel: "Cancelar", retry: "Reintentar",
         os: "Sistema", arch: "Arquitectura", python: "Python", disk: "Disco libre",
         gpu: "GPU", vram: "VRAM", cuda: "CUDA", mps: "MPS",
         path: "Carpeta de instalación", desktop: "Acceso en el escritorio", startMenu: "Menú Inicio", launcher: "Lanzador de apps",
@@ -741,7 +742,7 @@
         license: "J'accepte la GNU Affero General Public License, version 3 ou ultérieure (AGPL-3.0-or-later).",
         attribution: "Source : p-e-w/heretic. heretic-llm est une CLI externe facultative.",
         unsigned: "Build non signé. Windows SmartScreen et macOS Gatekeeper peuvent demander une confirmation.",
-        next: "Continuer", back: "Retour", install: "Installer", cancel: "Annuler",
+        next: "Continuer", back: "Retour", install: "Installer", cancel: "Annuler", retry: "Réessayer",
         os: "Système", arch: "Architecture", python: "Python", disk: "Disque libre",
         gpu: "GPU", vram: "VRAM", cuda: "CUDA", mps: "MPS",
         path: "Dossier d'installation", desktop: "Raccourci du bureau", startMenu: "Menu Démarrer", launcher: "Lanceur d'apps",
@@ -775,7 +776,7 @@
         license: "Aceito a GNU Affero General Public License, versão 3 ou posterior (AGPL-3.0-or-later).",
         attribution: "Origem: p-e-w/heretic. heretic-llm é uma CLI externa opcional.",
         unsigned: "Build sem assinatura. O Windows SmartScreen e o macOS Gatekeeper podem pedir confirmação.",
-        next: "Continuar", back: "Voltar", install: "Instalar", cancel: "Cancelar",
+        next: "Continuar", back: "Voltar", install: "Instalar", cancel: "Cancelar", retry: "Tentar novamente",
         os: "Sistema", arch: "Arquitetura", python: "Python", disk: "Disco livre",
         gpu: "GPU", vram: "VRAM", cuda: "CUDA", mps: "MPS",
         path: "Local de instalação", desktop: "Atalho na área de trabalho", startMenu: "Menu Iniciar", launcher: "Inicializador",
@@ -836,6 +837,8 @@
       cancelled: false,
       error: "",
       destExists: false,
+      installRunning: false,
+      installStarting: false,
       previewOnly: false,
       connected: false,
       diag: null,
@@ -1184,6 +1187,16 @@
         actions.appendChild(button("btn danger", t("cancel"), cancelInstall));
         return;
       }
+      if (state.error && !state.destExists && !state.installRunning) {
+        actions.appendChild(button("btn", t("back"), function () {
+          state.error = "";
+          go(3, -1);
+        }));
+        actions.appendChild(button("btn primary", t("retry"), function () {
+          startInstall();
+        }));
+        return;
+      }
       actions.appendChild(button("btn danger", t("cancel"), cancelInstall, state.cancelled || state.progress >= 100));
     }
     function renderDone(pane, actions) {
@@ -1234,6 +1247,27 @@
       if (state.step === 2 || state.step === 3) render();
     }
     function startInstall() {
+      if (state.installRunning || state.installStarting) return;
+      const api = bridge();
+      if (api && api.poll && api.begin_install) {
+        state.installStarting = true;
+        api.poll().then(function (status) {
+          state.installRunning = !!(status && status.running);
+          if (status && status.running) {
+            state.installStarting = false;
+            render();
+            return;
+          }
+          beginTrackedInstall();
+        }).catch(function () {
+          state.installStarting = false;
+          render();
+        });
+        return;
+      }
+      beginTrackedInstall();
+    }
+    function beginTrackedInstall() {
       state.error = "";
       state.cancelled = false;
       state.destExists = false;
@@ -1242,6 +1276,8 @@
       state.progress = 0;
       const api = bridge();
       if (!api || !api.begin_install) {
+        state.installStarting = false;
+        state.installRunning = false;
         runPreview();
         return;
       }
@@ -1256,7 +1292,14 @@
         heretic_llm: state.heretic,
         accept_license: state.accepted
       }).then(function (result) {
+        state.installStarting = false;
+        if (result && result.error === "Install already running.") {
+          state.installRunning = true;
+          render();
+          return;
+        }
         if (result && result.error_code === "dest_exists") {
+          state.installRunning = false;
           state.destExists = true;
           state.error = t("errDestExists");
           state.progress = 0;
@@ -1267,13 +1310,19 @@
           return;
         }
         if (!result || result.ok === false) {
+          state.installRunning = false;
           state.error = localizeMessage((result && result.error) || t("needLicense"));
           state.progress = 0;
           state.step = 3;
           render();
           return;
         }
+        state.installRunning = true;
         pollReal();
+      }).catch(function () {
+        state.installStarting = false;
+        state.installRunning = false;
+        render();
       });
     }
     function uninstallAndContinue() {
@@ -1295,21 +1344,39 @@
         startInstall();
       });
     }
+    let polling = false;
     function pollReal() {
       const api = bridge();
-      if (!api) return;
+      if (!api || !api.poll || polling) return;
+      polling = true;
+      timer = null;
       api.poll().then(function (status) {
+        polling = false;
+        if (!status) return;
+        state.installRunning = !!status.running;
+        if (!status.running) state.installStarting = false;
         state.progress = Number(status.progress) || 0;
         state.logs = status.log || [];
         state.dest = status.dest || state.dest;
         if (status.done) {
+          state.installRunning = false;
+          state.installStarting = false;
           state.step = 5;
           state.direction = 1;
           render();
           return;
         }
-        if (status.cancelled) {
+        const waiting = !!status.running && !!(status.error || status.cancelled || state.cancelled);
+        if (waiting) {
+          state.cancelled = !!(status.cancelled || state.cancelled);
+          if (status.error && !status.cancelled) state.error = localizeMessage(status.error);
+          else if (state.cancelled) state.error = localizeMessage(status.error || t("cancelled"));
+          timer = window.setTimeout(pollReal, 200);
+          return;
+        }
+        if (status.cancelled || (state.cancelled && !status.running)) {
           state.cancelled = true;
+          state.installRunning = false;
           state.destExists = false;
           state.error = localizeMessage(status.error || t("cancelled"));
           state.progress = 0;
@@ -1320,7 +1387,9 @@
           state.error = localizeMessage(status.error);
           state.destExists = status.error_code === "dest_exists" || status.phase === "exists";
           state.progress = 0;
+          state.installRunning = !!status.running;
           if (state.destExists) state.logs = [];
+          if (status.running) timer = window.setTimeout(pollReal, 200);
           render();
           return;
         }
@@ -1337,6 +1406,9 @@
             state.logs.forEach(function (line) { log.appendChild(el("div", { text: localizeMessage(line) })); });
           }
         }
+        timer = window.setTimeout(pollReal, 200);
+      }).catch(function () {
+        polling = false;
         timer = window.setTimeout(pollReal, 200);
       });
     }
@@ -1370,11 +1442,19 @@
     }
     function cancelInstall() {
       state.cancelled = true;
-      if (timer) window.clearTimeout(timer);
       const api = bridge();
       if (api && api.cancel) api.cancel();
       state.error = t("cancelled");
+      if (!api || !api.poll) {
+        if (timer) window.clearTimeout(timer);
+        timer = null;
+        state.installRunning = false;
+        state.installStarting = false;
+        render();
+        return;
+      }
       render();
+      pollReal();
     }
     function launchApp() {
       const api = bridge();

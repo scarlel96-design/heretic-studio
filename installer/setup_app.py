@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -32,12 +33,16 @@ LOCALE_CODES = ("en", "ko-KR", "ja", "zh-CN", "de", "es", "fr", "pt-BR")
 # Chosen extra: pyside6 (pip requirement pywebview[pyside6]).
 # License: PySide6 is LGPL-3.0, which this AGPL-3.0-or-later installer may depend on.
 # Rejected: pywebview[qt], because that extra installs PyQt6 (GPL-3.0-only).
-# If the pyside6 extra cannot be pinned, setup names the GTK system packages and rolls back.
+# Importing PySide6 shows that the pip extra is present. It does not show that
+# the OS GUI libraries opened a window. If the extra cannot be pinned, setup
+# names the GTK system packages and rolls back.
 LINUX_WEBVIEW_EXTRA = "pyside6"
 LINUX_WEBVIEW_REQUIREMENT = "pywebview[pyside6]>=5.3,<7"
 _OTHER_WEBVIEW_REQUIREMENT = "pywebview>=5.3,<7"
 _BASE_RUNTIME_PROBE = "import fastapi, uvicorn, pydantic, httpx, cryptography, webview"
 _LINUX_RUNTIME_PROBE = _BASE_RUNTIME_PROBE + ", PySide6"
+# Importing the Cocoa backend loads PyObjC. A pure-Python webview import does not.
+_COCOA_BACKEND_PROBE = "import webview.platforms.cocoa"
 _LINUX_GTK_GUIDANCE = (
     "pywebview[pyside6] is unavailable. Install GTK packages python3-gi, "
     "python3-gi-cairo, gir1.2-gtk-3.0, and gir1.2-webkit2-4.1, then retry. "
@@ -142,12 +147,17 @@ class InstallResult:
 
 @dataclass
 class _ShortcutRestore:
-    """Bytes or symlink target captured before a launcher path is replaced."""
+    """Bytes or symlink target captured before a launcher path is replaced.
+
+    ``mode`` is ``stat.S_IMODE`` of a regular file. Symlinks store only the
+    target and the link kind, never the target file's permissions.
+    """
 
     path: Path
     kind: str
     payload: bytes = b""
     target: str = ""
+    mode: int | None = None
 
 
 def redact(text: str) -> str:
@@ -241,8 +251,10 @@ def parse_sha256sums(text: str) -> dict[str, str]:
 def read_sha256sums_file(path: Path) -> str:
     """Read a bundle ``SHA256SUMS.txt`` as LF text.
 
-    A missing or empty manifest is an error. CRLF and CR line endings are
-    normalized to LF before the text is parsed or returned.
+    This manifest verifies the source payload bytes that setup copies.
+    A release workflow writes a separate checksum list from the published
+    installer files. A missing or empty manifest is an error. CRLF and CR
+    line endings are normalized to LF before the text is parsed or returned.
     """
     if path.is_symlink() or not path.is_file():
         raise InstallError("SHA256SUMS.txt is missing. Setup was rolled back.")
@@ -542,7 +554,67 @@ def prepare_gui_runtime(
         code = run_argv([str(runtime), "-c", "import webview, PySide6"], runner=runner)
         if code != 0:
             raise InstallError("Could not import the PySide6 GUI backend for the setup window.")
+    if host == "darwin":
+        code = run_argv([str(runtime), "-c", _COCOA_BACKEND_PROBE], runner=runner)
+        if code != 0:
+            raise InstallError("Could not import the Cocoa GUI backend for the setup window.")
     return runtime
+
+
+def _cocoa_backend_ready(python_exe: str, runner: Runner | None) -> bool:
+    """True when ``python_exe`` can load PyObjC's Cocoa modules."""
+    return run_argv([python_exe, "-c", _COCOA_BACKEND_PROBE], runner=runner) == 0
+
+
+def provision_macos_cocoa(
+    *,
+    python_exe: str,
+    runner: Runner | None,
+    venv_parent: Path,
+    platform_name: str | None = None,
+    frozen_executable: str | None = None,
+) -> Path:
+    """Return an interpreter whose Cocoa backend imports, or raise.
+
+    The returned interpreter is the target machine's Python when that
+    interpreter can already load Cocoa. Otherwise it is a virtualenv built
+    by that same Python. This does not open the setup window.
+    """
+    host = sys.platform if platform_name is None else platform_name
+    if host != "darwin":
+        raise InstallError("The Cocoa GUI backend is only provisioned on macOS.")
+    frozen = frozen_executable if frozen_executable is not None else (
+        sys.executable if getattr(sys, "frozen", False) else None
+    )
+    if frozen and Path(python_exe).resolve() == Path(frozen).resolve():
+        raise InstallError("Refusing to use the setup executable as Python.")
+    if _cocoa_backend_ready(python_exe, runner):
+        return Path(python_exe)
+    return prepare_gui_runtime(
+        python_exe=python_exe,
+        runner=runner,
+        venv_parent=venv_parent,
+        platform_name="darwin",
+        frozen_executable=frozen_executable,
+    )
+
+
+def _provision_macos_cocoa_cli() -> int:
+    """Print the Cocoa-capable interpreter. The caller opens setup afterwards."""
+    if sys.platform != "darwin":
+        print("The Cocoa GUI backend is only provisioned on macOS.", file=sys.stderr)
+        return 1
+    try:
+        runtime = provision_macos_cocoa(
+            python_exe=sys.executable,
+            runner=None,
+            venv_parent=gui_runtime_dir().parent,
+        )
+    except InstallError as exc:
+        print(redact(str(exc)), file=sys.stderr)
+        return 1
+    print(str(runtime))
+    return 0
 
 
 def ensure_gui_runtime(
@@ -554,19 +626,38 @@ def ensure_gui_runtime(
     platform_name: str | None = None,
     frozen_executable: str | None = None,
 ) -> Path | None:
-    """Return a replacement interpreter when pywebview is missing.
+    """Return a replacement interpreter when the GUI backend is not ready.
 
-    ``None`` means the current interpreter can already import the GUI runtime.
+    ``None`` means the current interpreter can import pywebview and, on
+    macOS, the Cocoa backend. A successful pure-Python import is not enough
+    on macOS.
     """
+    host = sys.platform if platform_name is None else platform_name
     load = importer or _load_webview
     try:
         load()
     except ImportError:
+        if host == "darwin":
+            return provision_macos_cocoa(
+                python_exe=python_exe,
+                runner=runner,
+                venv_parent=venv_parent,
+                platform_name="darwin",
+                frozen_executable=frozen_executable,
+            )
         return prepare_gui_runtime(
             python_exe=python_exe,
             runner=runner,
             venv_parent=venv_parent,
             platform_name=platform_name,
+            frozen_executable=frozen_executable,
+        )
+    if host == "darwin" and not _cocoa_backend_ready(python_exe, runner):
+        return provision_macos_cocoa(
+            python_exe=python_exe,
+            runner=runner,
+            venv_parent=venv_parent,
+            platform_name="darwin",
             frozen_executable=frozen_executable,
         )
     return None
@@ -579,6 +670,9 @@ def _load_webview() -> object:
         webview = None
     if webview is not None:
         return webview
+    # A macOS vendor tree carries PyObjC extensions from the build machine.
+    if sys.platform == "darwin":
+        raise ImportError("pywebview is not installed")
     vendor = bundle_root() / "vendor"
     if vendor.is_dir() and str(vendor) not in sys.path:
         sys.path.insert(0, str(vendor))
@@ -676,13 +770,23 @@ def _copy_payload(source_root: Path, staging: Path, relatives: list[Path], token
 
 
 def _verify_tree(staging: Path, relatives: list[Path], sums_text: str) -> None:
+    """Check staged payload bytes against the payload manifest.
+
+    A missing manifest entry, an empty manifest, or a digest mismatch aborts
+    the install. The caller rolls back only the directory and shortcuts this
+    run created.
+    """
     sums = parse_sha256sums(sums_text)
     stage = staging.resolve()
     for relative in relatives:
         key = relative.as_posix()
         expected = sums.get(key)
         data = resolve_inside(stage, relative).read_bytes()
-        if expected is None or not verify_sha256_digest(data, expected):
+        if expected is None:
+            raise InstallError(
+                f"SHA256SUMS.txt is missing {key}. Install aborted and rolled back."
+            )
+        if not verify_sha256_digest(data, expected):
             raise InstallError(f"SHA-256 mismatch for {key}. Install aborted and rolled back.")
 
 
@@ -733,6 +837,18 @@ def _unlink_leaf_symlink(path: Path) -> None:
         path.unlink()
 
 
+def shortcut_fingerprint(path: Path) -> dict[str, str]:
+    """Identity of one launcher file. Uninstall deletes it only when this still matches."""
+    if path.is_symlink():
+        return {"kind": "symlink", "target": os.readlink(path)}
+    if path.is_file():
+        return {
+            "kind": "file",
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+    raise InstallError("Shortcut is not a file or symlink.")
+
+
 def _capture_shortcut(path: Path) -> _ShortcutRestore:
     """Remember a launcher path before it is replaced. Directories are refused."""
     if path.is_symlink():
@@ -740,12 +856,27 @@ def _capture_shortcut(path: Path) -> _ShortcutRestore:
     if path.exists() and path.is_dir():
         raise InstallError("Refusing to replace a directory with a shortcut.")
     if path.exists():
-        return _ShortcutRestore(path, "file", payload=path.read_bytes())
+        mode = stat.S_IMODE(path.lstat().st_mode)
+        return _ShortcutRestore(path, "file", payload=path.read_bytes(), mode=mode)
     return _ShortcutRestore(path, "absent")
 
 
+def _restore_file_mode(path: Path, mode: int) -> None:
+    """Put a regular file's permission bits back. Failure is not success."""
+    try:
+        path.chmod(mode)
+    except OSError as exc:
+        raise OSError("Could not restore shortcut permissions.") from exc
+    if os.name == "posix" and stat.S_IMODE(path.lstat().st_mode) != mode:
+        raise OSError("Could not restore shortcut permissions.")
+
+
 def _restore_shortcut(item: _ShortcutRestore) -> None:
-    """Put back one launcher. A directory is left in place."""
+    """Put back one launcher. A directory is left in place.
+
+    Regular files get their captured mode after the bytes. Symlinks are
+    recreated without chmod so the target file's mode is left alone.
+    """
     path = item.path
     if path.exists() and path.is_dir() and not path.is_symlink():
         return
@@ -759,6 +890,32 @@ def _restore_shortcut(item: _ShortcutRestore) -> None:
         path.symlink_to(item.target)
         return
     path.write_bytes(item.payload)
+    if item.mode is None:
+        raise OSError("Could not restore shortcut permissions.")
+    _restore_file_mode(path, item.mode)
+
+
+def _require_stored_executable_bit() -> bool:
+    """Unix hosts keep the mode chmod just set. Windows does not."""
+    return os.name == "posix"
+
+
+def _desktop_mode_executable(path: Path) -> bool:
+    return bool(path.stat().st_mode & 0o111)
+
+
+def _grant_linux_desktop_executable(path: Path) -> None:
+    """Make a Desktop launcher executable before its ownership fingerprint.
+
+    Application-menu entries are not passed here. A missing execute bit after
+    chmod is a failure on hosts that store Unix modes.
+    """
+    try:
+        path.chmod(path.stat().st_mode | 0o755)
+    except OSError as exc:
+        raise InstallError("Linux Desktop shortcut is not executable.") from exc
+    if _require_stored_executable_bit() and not _desktop_mode_executable(path):
+        raise InstallError("Linux Desktop shortcut is not executable.")
 
 
 def _write_shortcut(
@@ -769,6 +926,7 @@ def _write_shortcut(
     runner: Runner | None,
     shortcut_writer: ShortcutWriter | None,
     runtime: Path,
+    desktop_executable: bool = False,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     _unlink_leaf_symlink(path)
@@ -784,6 +942,8 @@ def _write_shortcut(
             ),
             encoding="utf-8",
         )
+        if desktop_executable:
+            _grant_linux_desktop_executable(path)
         return
     if platform_name == "darwin":
         if path.exists():
@@ -847,6 +1007,7 @@ def apply_shortcuts(
             runner=request.runner,
             shortcut_writer=request.shortcut_writer,
             runtime=runtime,
+            desktop_executable=kind == "desktop" and request.platform_name not in {"win32", "darwin"},
         )
         created.append(safe)
     return created, [roots[name] for name in ("desktop", "start_menu", "app_launcher")]
@@ -1116,6 +1277,8 @@ def perform_install(request: InstallRequest) -> InstallResult:
     if request.python_version < (3, 10):
         raise InstallError("Python 3.10 or newer is required.")
     dest = normalize_destination(str(request.dest), allowed_root=request.allowed_root)
+    if request.platform_name == "darwin" and not dest.name.endswith(".app"):
+        raise InstallError("macOS installation path must end with .app.")
     if dest.exists():
         raise InstallError(_DEST_EXISTS)
     free = request.free_bytes if request.free_bytes is not None else free_bytes_at(dest)
@@ -1168,6 +1331,9 @@ def perform_install(request: InstallRequest) -> InstallResult:
                     "install_dir": str(dest.resolve()),
                     "payload_dir": str(payload_dir.resolve()),
                     "shortcuts": [str(path) for path in shortcuts],
+                    "shortcut_ownership": {
+                        str(path): shortcut_fingerprint(path) for path in shortcuts
+                    },
                     "shortcut_roots": [str(root) for root in roots],
                     "license": "AGPL-3.0-or-later",
                     "upstream": UPSTREAM_HERETIC,
@@ -1188,8 +1354,67 @@ def perform_install(request: InstallRequest) -> InstallResult:
         raise
 
 
-def uninstall(dest: Path, executable: str | None = None) -> list[str]:
-    """Remove an install recorded by ``perform_install``. Other paths are kept."""
+def _trusted_shortcut_roots(
+    recorded: list[Path],
+    platform_name: str,
+    home: Path,
+    environ: Mapping[str, str],
+) -> list[Path]:
+    """Keep recorded launcher directories that this OS still allows.
+
+    A manifest root is trusted only when it is one of the current shortcut
+    directories or a directory inside one of them. A root that merely contains
+    an allowed directory is not trusted.
+    """
+    allowed = list(_shortcut_roots(platform_name, home, environ).values())
+    trusted: list[Path] = []
+    seen: set[str] = set()
+    for root in recorded:
+        for allowed_root in allowed:
+            try:
+                checked = resolve_inside(allowed_root, root, follow_symlinks=False)
+            except PathEscapeError:
+                continue
+            marker = os.path.normcase(str(checked))
+            if marker not in seen:
+                seen.add(marker)
+                trusted.append(checked)
+            break
+    return trusted
+
+
+def _ownership_entry(ownership: object, shortcut: Path) -> dict[str, str] | None:
+    """Return the recorded fingerprint for ``shortcut``, if it is a fingerprint."""
+    if not isinstance(ownership, dict):
+        return None
+    expected = ownership.get(str(shortcut))
+    if expected is None:
+        needle = os.path.normcase(str(shortcut))
+        for key, value in ownership.items():
+            if os.path.normcase(str(key)) == needle:
+                expected = value
+                break
+    if not isinstance(expected, dict):
+        return None
+    if not all(isinstance(key, str) and isinstance(value, str) for key, value in expected.items()):
+        return None
+    return {str(key): str(value) for key, value in expected.items()}
+
+
+def uninstall(
+    dest: Path,
+    executable: str | None = None,
+    *,
+    platform_name: str | None = None,
+    home: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Remove an install recorded by ``perform_install``. Other paths are kept.
+
+    A shortcut is deleted only when its fingerprint still matches the manifest
+    and the path is inside a current OS shortcut directory. Manifests written
+    before ``shortcut_ownership`` existed do not delete their shortcuts.
+    """
     manifest_path = None
     for candidate in (dest / "install-manifest.json", dest / "Contents" / "Resources" / "install-manifest.json"):
         if candidate.is_file():
@@ -1212,7 +1437,11 @@ def uninstall(dest: Path, executable: str | None = None) -> list[str]:
             "Uninstall must use a Python interpreter outside the installation. "
             "On Windows, run uninstall.cmd."
         )
-    roots = [Path(str(item)) for item in manifest.get("shortcut_roots", [])]
+    recorded_roots = [Path(str(item)) for item in manifest.get("shortcut_roots", [])]
+    host = sys.platform if platform_name is None else platform_name
+    base_home = Path.home() if home is None else home
+    env = os.environ if environ is None else environ
+    roots = _trusted_shortcut_roots(recorded_roots, host, base_home, env)
     checked: list[Path] = []
     for item in manifest.get("shortcuts", []):
         shortcut = Path(str(item))
@@ -1227,13 +1456,22 @@ def uninstall(dest: Path, executable: str | None = None) -> list[str]:
             break
         if not allowed:
             raise PathEscapeError("Refusing to delete a shortcut outside its recorded directory.")
+    ownership = manifest.get("shortcut_ownership")
     removed: list[str] = []
     for shortcut in checked:
         if shortcut.exists() and shortcut.is_dir() and not shortcut.is_symlink():
             raise InstallError("Refusing to delete a directory listed as a shortcut.")
-        if shortcut.is_symlink() or shortcut.exists():
-            shortcut.unlink()
-            removed.append(str(shortcut))
+        expected = _ownership_entry(ownership, shortcut)
+        if expected is None:
+            continue
+        try:
+            actual = shortcut_fingerprint(shortcut)
+        except (OSError, InstallError):
+            continue
+        if actual != expected:
+            continue
+        shortcut.unlink()
+        removed.append(str(shortcut))
     _safe_rmtree(install_dir)
     removed.append(str(install_dir))
     return removed
@@ -1595,8 +1833,105 @@ def _as_bool(value: object) -> bool:
     return bool(value)
 
 
+def install_linux_fallback(
+    args: list[str],
+    *,
+    platform_name: str | None = None,
+    home: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    runner: Runner | None = None,
+    python_exe: str | None = None,
+) -> int:
+    """Install an extracted Linux archive through :func:`perform_install`.
+
+    This mode is Linux-only. It records ``install-manifest.json`` and
+    shortcut ownership, and a failure rolls back only the files this run
+    created. An existing destination is left untouched.
+    """
+    host = sys.platform if platform_name is None else platform_name
+    if host != "linux":
+        print("The Linux fallback installer only runs on Linux.", file=sys.stderr)
+        return 1
+    if len(args) != 1 or not isinstance(args[0], str) or not args[0].strip() or "\x00" in args[0]:
+        print("Usage: setup_app.py --install-linux-fallback <source-dir>", file=sys.stderr)
+        return 2
+    raw = Path(args[0].strip())
+    if not raw.is_absolute():
+        print("Source path must be absolute.", file=sys.stderr)
+        return 2
+    if _passes_through_symlink(raw):
+        print("Source path cannot pass through a symlink.", file=sys.stderr)
+        return 1
+    try:
+        source = raw.resolve()
+    except OSError as exc:
+        print(redact(str(exc)), file=sys.stderr)
+        return 1
+    if not source.is_dir():
+        print("Source path is not a directory.", file=sys.stderr)
+        return 1
+    required = (
+        "desktop.py",
+        "heretic_studio.html",
+        "backend/requirements.txt",
+        "SHA256SUMS.txt",
+    )
+    for name in required:
+        candidate = source / name
+        if candidate.is_symlink() or _passes_through_symlink(candidate) or not candidate.is_file():
+            print(f"Source archive is missing {name}.", file=sys.stderr)
+            return 1
+    base_home = Path.home() if home is None else home
+    env = os.environ if environ is None else environ
+    dest = default_install_dir("linux", home=base_home, environ=env)
+    if dest.exists() or dest.is_symlink():
+        print(_DEST_EXISTS, file=sys.stderr)
+        return 1
+    present = [
+        entry
+        for entry in PAYLOAD_ENTRIES
+        if (source / entry).exists() and not (source / entry).is_symlink()
+    ]
+    if "desktop.py" not in present or "heretic_studio.html" not in present:
+        print("The setup bundle is missing Heretic Studio files.", file=sys.stderr)
+        return 1
+    try:
+        sums_text = read_sha256sums_file(source / "SHA256SUMS.txt")
+        request = InstallRequest(
+            source_root=source,
+            dest=dest,
+            files=present,
+            required_bytes=payload_bytes(source, present),
+            platform_name="linux",
+            home=base_home,
+            environ=env,
+            desktop=False,
+            start_menu=False,
+            app_launcher=True,
+            install_heretic_llm=False,
+            accept_license=True,
+            runner=runner,
+            python_exe=python_exe or resolve_python_exe(),
+            python_version=(sys.version_info[0], sys.version_info[1]),
+            sums_text=sums_text,
+        )
+        result = perform_install(request)
+    except InstallError as exc:
+        print(redact(str(exc)), file=sys.stderr)
+        return 1
+    if result.manifest is None or not result.manifest.is_file():
+        print("The install manifest was not written.", file=sys.stderr)
+        return 1
+    print(f"Installed to {result.dest}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "--install-linux-fallback":
+        return install_linux_fallback(args[1:])
+    if args and args[0] == "--provision-macos-cocoa":
+        return _provision_macos_cocoa_cli()
     if args and args[0] == "--uninstall":
         if len(args) < 2:
             print("Usage: setup_app.py --uninstall <install-dir>", file=sys.stderr)

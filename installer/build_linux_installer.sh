@@ -64,7 +64,8 @@ write_format() {
 if curl -fsSL -o "$TOOL" "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"; then
   chmod +x "$TOOL"
   if ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" "$APPDIR" "$OUT"; then
-    cp "$ROOT/installer/linux-install.sh" "$DIST/install-heretic-studio.sh"
+    # The tar.gz install script is not a release asset when the AppImage exists.
+    rm -f "$DIST/install-heretic-studio.sh"
     write_format "appimage"
     echo "Built $OUT"
     exit 0
