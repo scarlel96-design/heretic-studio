@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Extracted from heretic_studio.html for strict CSP (no 'unsafe-inline' in script-src).
-const APP_VERSION = '0.3.1';
+const APP_VERSION = '0.4.0-rc.1';
     (function () {
       const params = new URLSearchParams(location.search);
       if (params.get('embed') === '1') document.documentElement.classList.add('embed-shell');
@@ -27,6 +27,8 @@ const APP_VERSION = '0.3.1';
     "app.version_label": "v{version}",
     "app.mode_preview": "스탠드얼론 프리뷰",
     "app.mode_connected": "백엔드 연결됨 ({accel})",
+    "app.mode_error": "백엔드 오류",
+    "app.mode_disconnected": "백엔드 연결 끊김",
     "window.minimize": "최소화",
     "window.maximize": "최대화 / 복원",
     "window.close": "닫기",
@@ -51,6 +53,9 @@ const APP_VERSION = '0.3.1';
     "header.ecosystem_title": "생태계 및 업데이트",
     "header.ecosystem_sub": "버전 동기화, 로컬 백엔드 상태, 엔지니어링 표준을 확인합니다.",
     "header.run_sim": "시뮬레이션 실행",
+    "header.run_job": "Dry-Run 실행",
+    "header.run_live": "실제 실행",
+    "header.cancel_job": "작업 취소",
     "theme.light": "라이트",
     "theme.dark": "다크",
     "theme.system": "시스템",
@@ -62,6 +67,8 @@ const APP_VERSION = '0.3.1';
     "sidebar.privacy_blur": "화면 보호 블러",
     "sidebar.status_preview": "프리뷰",
     "sidebar.status_connected": "연결됨",
+    "sidebar.status_error": "오류",
+    "sidebar.status_disconnected": "연결 끊김",
     "quick.banner_preview": "현재 스탠드얼론 프리뷰 모드입니다. 로컬에서 gui/desktop.py를 실행하면 heretic CLI와 실시간 SSE 로그가 연결됩니다.",
     "quick.model_section": "대상 모델 및 프리셋",
     "quick.schema_badge": "Heretic 2.x 스키마",
@@ -85,6 +92,24 @@ const APP_VERSION = '0.3.1';
     "quick.btn_copy_cmd": "명령 복사",
     "quick.compat_title": "Heretic v2.x 호환성 가드",
     "quick.compat_body": "Heretic v1.x 설정 키는 v2.x와 호환되지 않습니다. 이 앱은 v2.x 플러그인 스키마 기준 TOML만 검증하고 생성합니다.",
+    "quick.banner_connected": "로컬 백엔드에 연결되었습니다 ({accel}). 안전한 Dry-Run, 실제 Heretic 실행 및 실시간 SSE 로그가 준비되었습니다.",
+    "quick.banner_error": "로컬 백엔드 시작에 실패했습니다: {error}",
+    "quick.banner_disconnected": "로컬 백엔드와 연결이 끊어졌습니다. 연결 확인을 누르거나 앱을 다시 시작하세요.",
+    "quick.status_starting": "시작 중...",
+    "quick.status_job_running": "실행 중 ({mode})",
+    "quick.status_job_completed": "완료 ({mode})",
+    "quick.status_job_failed": "오류 ({mode})",
+    "quick.status_job_cancelled": "사용자 취소",
+    "quick.status_disconnected": "연결 끊김",
+    "quick.progress_live_running": "백엔드 작업 실행 중 (로그 {count}줄 · 진행률 미제공)",
+    "quick.progress_live_done": "작업 완료 (종료 코드 {code})",
+    "quick.progress_live_failed": "작업 오류: {detail}",
+    "quick.progress_live_cancelled": "사용자 요청으로 작업이 취소되었습니다",
+    "quick.progress_disconnected": "실행 중 백엔드 연결이 끊어졌습니다",
+    "quick.progress_blocked": "백엔드가 연결되지 않아 실제 실행이 차단되었습니다",
+    "quick.mode_dry_run": "Dry-Run",
+    "quick.mode_live": "실제 CLI",
+    "quick.mode_demo": "데모",
     "updates.title": "업데이트 및 업스트림 동기화",
     "updates.desc": "원격 코드를 자동 실행하지 않고 HTTPS GitHub Releases에서 최신 버전을 안전하게 확인합니다.",
     "updates.check_btn": "업데이트 확인",
@@ -134,13 +159,16 @@ const APP_VERSION = '0.3.1';
     "models.fit_unknown": "크기 미확인",
     "models.est_label": "추정 {fp16} GB FP16 · {q4} GB 4비트",
     "models.empty_results": "조건에 맞는 모델이 없습니다.",
-    "models.loading": "Hugging Face 검색 중..."
+    "models.loading": "Hugging Face 검색 중...",
+    "models.connected_ready": "백엔드 연결됨: 검색어를 입력하거나 필터를 바꾸면 실시간 Hugging Face 검색을 실행합니다."
   },
   "en": {
     "app.name": "Heretic Studio",
     "app.version_label": "v{version}",
     "app.mode_preview": "Standalone Preview",
     "app.mode_connected": "Backend Connected ({accel})",
+    "app.mode_error": "Backend Error",
+    "app.mode_disconnected": "Backend Disconnected",
     "window.minimize": "Minimize",
     "window.maximize": "Maximize / Restore",
     "window.close": "Close",
@@ -165,6 +193,9 @@ const APP_VERSION = '0.3.1';
     "header.ecosystem_title": "Ecosystem & Updates",
     "header.ecosystem_sub": "Version sync, local backend health, and standards.",
     "header.run_sim": "Run Simulation",
+    "header.run_job": "Run Dry-Run",
+    "header.run_live": "Run Heretic",
+    "header.cancel_job": "Cancel Job",
     "theme.light": "Light",
     "theme.dark": "Dark",
     "theme.system": "System",
@@ -176,6 +207,8 @@ const APP_VERSION = '0.3.1';
     "sidebar.privacy_blur": "Privacy Blur",
     "sidebar.status_preview": "Preview",
     "sidebar.status_connected": "Connected",
+    "sidebar.status_error": "Error",
+    "sidebar.status_disconnected": "Disconnected",
     "quick.banner_preview": "Running in standalone preview mode. Launch gui/desktop.py locally to connect the heretic CLI and live SSE logs.",
     "quick.model_section": "Target Model & Preset",
     "quick.schema_badge": "Heretic 2.x Schema",
@@ -199,6 +232,24 @@ const APP_VERSION = '0.3.1';
     "quick.btn_copy_cmd": "Copy Command",
     "quick.compat_title": "Heretic v2.x Compatibility Guard",
     "quick.compat_body": "Heretic v1.x configuration keys are incompatible with v2.x. This studio validates and generates v2.x plugin schema TOML only.",
+    "quick.banner_connected": "Connected to local backend ({accel}). Safe dry-run, live Heretic execution, and SSE logs are ready.",
+    "quick.banner_error": "Local backend failed to start: {error}",
+    "quick.banner_disconnected": "Connection to the local backend was lost. Check connection or restart Heretic Studio.",
+    "quick.status_starting": "Starting...",
+    "quick.status_job_running": "Running ({mode})",
+    "quick.status_job_completed": "Completed ({mode})",
+    "quick.status_job_failed": "Failed ({mode})",
+    "quick.status_job_cancelled": "Cancelled by user",
+    "quick.status_disconnected": "Disconnected",
+    "quick.progress_live_running": "Backend job running ({count} log lines · indeterminate progress)",
+    "quick.progress_live_done": "Job completed (exit {code})",
+    "quick.progress_live_failed": "Job failed: {detail}",
+    "quick.progress_live_cancelled": "Job cancelled by user",
+    "quick.progress_disconnected": "Backend connection lost during execution",
+    "quick.progress_blocked": "Backend not connected — real execution is blocked",
+    "quick.mode_dry_run": "Dry-Run",
+    "quick.mode_live": "Live CLI",
+    "quick.mode_demo": "Demo",
     "updates.title": "Updates & Upstream Sync",
     "updates.desc": "Checks GitHub Releases safely over HTTPS without executing remote code.",
     "updates.check_btn": "Check Updates",
@@ -248,13 +299,16 @@ const APP_VERSION = '0.3.1';
     "models.fit_unknown": "Size Unknown",
     "models.est_label": "Est. {fp16} GB FP16 · {q4} GB 4-bit",
     "models.empty_results": "No models matched your filter.",
-    "models.loading": "Searching Hugging Face..."
+    "models.loading": "Searching Hugging Face...",
+    "models.connected_ready": "Backend connected: type a query or change filters to search Hugging Face live."
   },
   "ja": {
     "app.name": "Heretic Studio",
     "app.version_label": "v{version}",
     "app.mode_preview": "スタンドアロンプレビュー",
     "app.mode_connected": "バックエンド接続済み ({accel})",
+    "app.mode_error": "バックエンドエラー",
+    "app.mode_disconnected": "バックエンド切断",
     "window.minimize": "最小化",
     "window.maximize": "最大化 / 元に戻す",
     "window.close": "閉じる",
@@ -279,6 +333,9 @@ const APP_VERSION = '0.3.1';
     "header.ecosystem_title": "エコシステムと更新",
     "header.ecosystem_sub": "バージョン確認、ローカルバックエンド状態、標準仕様。",
     "header.run_sim": "シミュレーション実行",
+    "header.run_job": "Dry-Run 実行",
+    "header.run_live": "実実行",
+    "header.cancel_job": "ジョブをキャンセル",
     "theme.light": "ライト",
     "theme.dark": "ダーク",
     "theme.system": "システム",
@@ -290,6 +347,8 @@ const APP_VERSION = '0.3.1';
     "sidebar.privacy_blur": "プライバシーぼかし",
     "sidebar.status_preview": "プレビュー",
     "sidebar.status_connected": "接続済み",
+    "sidebar.status_error": "エラー",
+    "sidebar.status_disconnected": "切断",
     "quick.banner_preview": "現在はスタンドアロンプレビューです。ローカルで gui/desktop.py を起動すると heretic CLI と SSE ログに接続できます。",
     "quick.model_section": "対象モデルとプリセット",
     "quick.schema_badge": "Heretic 2.x スキーマ",
@@ -313,6 +372,24 @@ const APP_VERSION = '0.3.1';
     "quick.btn_copy_cmd": "コマンドコピー",
     "quick.compat_title": "Heretic v2.x 互換性ガード",
     "quick.compat_body": "Heretic v1.x の設定キーは v2.x と互換性がありません。v2.x スキーマ準拠の TOML のみ生成します。",
+    "quick.banner_connected": "ローカルバックエンドに接続しました ({accel})。安全な Dry-Run、Heretic 実実行、ライブ SSE ログが利用できます。",
+    "quick.banner_error": "ローカルバックエンドの起動に失敗しました: {error}",
+    "quick.banner_disconnected": "ローカルバックエンドとの接続が切断されました。接続を確認するかアプリを再起動してください。",
+    "quick.status_starting": "開始中...",
+    "quick.status_job_running": "実行中 ({mode})",
+    "quick.status_job_completed": "完了 ({mode})",
+    "quick.status_job_failed": "失敗 ({mode})",
+    "quick.status_job_cancelled": "ユーザーによりキャンセル",
+    "quick.status_disconnected": "切断",
+    "quick.progress_live_running": "バックエンドジョブ実行中 (ログ {count}件・進捗不明)",
+    "quick.progress_live_done": "ジョブ完了 (終了コード {code})",
+    "quick.progress_live_failed": "ジョブ失敗: {detail}",
+    "quick.progress_live_cancelled": "ユーザー要求によりキャンセルされました",
+    "quick.progress_disconnected": "実行中にバックエンド接続が切断されました",
+    "quick.progress_blocked": "バックエンド未接続のため実実行はブロックされました",
+    "quick.mode_dry_run": "Dry-Run",
+    "quick.mode_live": "実CLI",
+    "quick.mode_demo": "デモ",
     "updates.title": "更新と上流同期",
     "updates.desc": "リモートコードを自動実行せず、HTTPS で GitHub Releases を安全に確認します。",
     "updates.check_btn": "更新を確認",
@@ -362,7 +439,8 @@ const APP_VERSION = '0.3.1';
     "models.fit_unknown": "サイズ不明",
     "models.est_label": "推定 {fp16} GB FP16 · {q4} GB 4ビット",
     "models.empty_results": "条件に一致するモデルがありません。",
-    "models.loading": "Hugging Face を検索中..."
+    "models.loading": "Hugging Face を検索中...",
+    "models.connected_ready": "バックエンド接続済み: 検索語またはフィルタ変更で Hugging Face ライブ検索を実行します。"
   }
 };
 
@@ -420,7 +498,20 @@ const APP_VERSION = '0.3.1';
       trials: [],
       selectedTrialId: null,
       backendConnected: false,
+      backendStatus: (window.HERETIC_STUDIO_ERROR ? 'boot_error' : 'preview'), // 'preview' | 'connected' | 'boot_error' | 'disconnected'
+      backendError: window.HERETIC_STUDIO_ERROR || '',
+      hereticCliAvailable: false,
       accelerator: 'n/a',
+      runMode: 'dry_run', // 'dry_run' | 'live' | 'demo'
+      job: {
+        id: null,
+        mode: null, // 'dry_run' | 'live' | 'demo' | null
+        status: 'idle', // 'idle' | 'starting' | 'running' | 'completed' | 'failed' | 'cancelled' | 'disconnected' | 'demo_running' | 'demo_done'
+        exitCode: null,
+        error: '',
+        logCount: 0,
+        demoPct: 0
+      },
       maximized: false,
       modelTier: 'all',
       modelQuery: '',
@@ -431,6 +522,7 @@ const APP_VERSION = '0.3.1';
     };
 
     let kernelChart = null, paretoChart = null, simInterval = null, toastTimer = null, hfSearchTimer = null;
+    let jobPollTimer = null, sseAbortController = null, pollFailStreak = 0;
 
     function esc(s) {
       return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -532,7 +624,7 @@ const APP_VERSION = '0.3.1';
       document.getElementById('theme-btn-label').textContent = t('theme.' + state.themePref);
       document.getElementById('page-title').textContent = t('header.' + state.view + '_title');
       document.getElementById('page-subtitle').textContent = t('header.' + state.view + '_sub');
-      refreshConnectedLabels();
+      renderRuntimeStatus();
     }
 
     function showToast(msg) {
@@ -772,52 +864,231 @@ const APP_VERSION = '0.3.1';
       renderModelPicker();
     }
 
-    function refreshConnectedLabels() {
-      if (!state.backendConnected) return;
+    function appendLogLine(line) {
+      const box = document.getElementById('log-console');
+      if (!box) return;
+      const text = String(line ?? '').replace(/\r?\n/g, ' ');
+      box.textContent = (box.textContent ? box.textContent + '\n' : '') + text;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function modeDisplayName(mode) {
+      if (mode === 'dry_run') return t('quick.mode_dry_run');
+      if (mode === 'live') return t('quick.mode_live');
+      return t('quick.mode_demo');
+    }
+
+    function renderRuntimeStatus() {
+      const dot = document.getElementById('titlebar-conn-dot');
       const conn = document.getElementById('titlebar-conn-text');
-      if (conn) {
-        conn.removeAttribute('data-i18n');
-        conn.textContent = t('app.mode_connected', { accel: state.accelerator || 'n/a' });
-      }
       const banner = document.getElementById('mode-banner-text');
-      if (banner) {
-        banner.removeAttribute('data-i18n');
-        banner.textContent = t('app.mode_connected', { accel: state.accelerator || 'n/a' });
-      }
       const badge = document.getElementById('sidebar-backend-badge');
-      if (badge) {
-        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span>${esc(t('sidebar.status_connected'))}</span>`;
+      const env = document.getElementById('env-details');
+      const hfNotice = document.getElementById('hf-status-notice');
+
+      if (state.backendStatus === 'connected') {
+        if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+        if (conn) conn.textContent = t('app.mode_connected', { accel: state.accelerator || 'n/a' });
+        if (banner) banner.textContent = t('quick.banner_connected', { accel: state.accelerator || 'n/a' });
+        if (badge) {
+          badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span>${esc(t('sidebar.status_connected'))}</span>`;
+        }
+        if (hfNotice) {
+          if (state.modelSource === 'huggingface_api') {
+            hfNotice.textContent = t('models.live_notice', { count: state.modelResults.length });
+          } else if (state.modelSource === 'curated') {
+            hfNotice.textContent = t('models.connected_ready');
+          }
+        }
+      } else if (state.backendStatus === 'boot_error') {
+        if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-rose-500';
+        if (conn) conn.textContent = t('app.mode_error');
+        if (banner) banner.textContent = t('quick.banner_error', { error: state.backendError || 'Unknown error' });
+        if (badge) {
+          badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span><span>${esc(t('sidebar.status_error'))}</span>`;
+        }
+        if (env && state.backendError) env.textContent = state.backendError;
+      } else if (state.backendStatus === 'disconnected') {
+        if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-rose-500';
+        if (conn) conn.textContent = t('app.mode_disconnected');
+        if (banner) banner.textContent = t('quick.banner_disconnected');
+        if (badge) {
+          badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span><span>${esc(t('sidebar.status_disconnected'))}</span>`;
+        }
+      } else {
+        if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-amber-500';
+        if (conn) conn.textContent = t('app.mode_preview');
+        if (banner) banner.textContent = t('quick.banner_preview');
+        if (badge) {
+          badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span><span>${esc(t('sidebar.status_preview'))}</span>`;
+        }
       }
+
+      // Execution controls & job status (single source of truth; no fabricated % for real jobs)
+      const modeSelect = document.getElementById('run-mode-select');
+      if (modeSelect) modeSelect.value = state.runMode;
+
+      const runBtn = document.getElementById('run-sim-btn');
+      const runLabel = document.getElementById('run-sim-label');
+      const cancelBtn = document.getElementById('cancel-job-btn');
+      const dryRunBtn = document.getElementById('dryrun-btn');
+      const isRealRunning = state.job.status === 'starting' || state.job.status === 'running';
+      const isRealMode = state.runMode === 'dry_run' || state.runMode === 'live';
+
+      if (runLabel) {
+        if (state.runMode === 'dry_run') runLabel.textContent = t('header.run_job');
+        else if (state.runMode === 'live') runLabel.textContent = t('header.run_live');
+        else runLabel.textContent = t('header.run_sim');
+      }
+      if (runBtn) {
+        const blocked = isRealMode && state.backendStatus !== 'connected';
+        runBtn.disabled = isRealRunning || blocked;
+        runBtn.classList.toggle('opacity-50', runBtn.disabled);
+        runBtn.classList.toggle('cursor-not-allowed', runBtn.disabled);
+        runBtn.title = blocked ? t('quick.progress_blocked') : '';
+      }
+      if (cancelBtn) {
+        const showCancel = isRealRunning && Boolean(state.job.id);
+        cancelBtn.classList.toggle('hidden', !showCancel);
+        cancelBtn.classList.toggle('flex', showCancel);
+        cancelBtn.disabled = !showCancel;
+      }
+      if (dryRunBtn) {
+        dryRunBtn.disabled = isRealRunning;
+        dryRunBtn.classList.toggle('opacity-50', isRealRunning);
+      }
+
+      const simBadge = document.getElementById('sim-status-badge');
+      const progLabel = document.getElementById('sim-progress-label');
+      const progPct = document.getElementById('sim-progress-pct');
+      const progBar = document.getElementById('sim-progress-bar');
+      const progTrack = document.getElementById('sim-progressbar');
+
+      const setBar = (widthPct, colorCls, indeterminate, ariaVal, ariaText) => {
+        if (progBar) {
+          progBar.style.width = widthPct + '%';
+          progBar.className = `h-full rounded-full transition-all duration-300 ${colorCls}${indeterminate ? ' animate-pulse' : ''}`;
+        }
+        if (progTrack) {
+          if (ariaVal === null) progTrack.removeAttribute('aria-valuenow');
+          else progTrack.setAttribute('aria-valuenow', String(ariaVal));
+          if (ariaText) progTrack.setAttribute('aria-valuetext', ariaText);
+          else progTrack.removeAttribute('aria-valuetext');
+        }
+      };
+
+      const modeName = modeDisplayName(state.job.mode || state.runMode);
+      switch (state.job.status) {
+        case 'starting':
+          if (simBadge) {
+            simBadge.textContent = t('quick.status_starting');
+            simBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 whitespace-nowrap shrink-0';
+          }
+          if (progLabel) progLabel.textContent = t('quick.status_starting');
+          if (progPct) progPct.textContent = '--';
+          setBar(100, 'bg-[var(--accent)]', true, null, t('quick.status_starting'));
+          break;
+        case 'running':
+          if (simBadge) {
+            simBadge.textContent = t('quick.status_job_running', { mode: modeName });
+            simBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 whitespace-nowrap shrink-0';
+          }
+          if (progLabel) progLabel.textContent = t('quick.progress_live_running', { count: state.job.logCount });
+          if (progPct) progPct.textContent = '--';
+          setBar(100, 'bg-[var(--accent)]', true, null, t('quick.progress_live_running', { count: state.job.logCount }));
+          break;
+        case 'completed':
+          if (simBadge) {
+            simBadge.textContent = t('quick.status_job_completed', { mode: modeName });
+            simBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0';
+          }
+          if (progLabel) progLabel.textContent = t('quick.progress_live_done', { code: state.job.exitCode ?? 0 });
+          if (progPct) progPct.textContent = 'OK';
+          setBar(100, 'bg-emerald-500', false, 100, t('quick.progress_live_done', { code: state.job.exitCode ?? 0 }));
+          break;
+        case 'cancelled':
+          if (simBadge) {
+            simBadge.textContent = t('quick.status_job_cancelled');
+            simBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 whitespace-nowrap shrink-0';
+          }
+          if (progLabel) progLabel.textContent = t('quick.progress_live_cancelled');
+          if (progPct) progPct.textContent = 'STOP';
+          setBar(100, 'bg-amber-500', false, 0, t('quick.progress_live_cancelled'));
+          break;
+        case 'failed':
+          if (simBadge) {
+            simBadge.textContent = t('quick.status_job_failed', { mode: modeName });
+            simBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 whitespace-nowrap shrink-0';
+          }
+          if (progLabel) progLabel.textContent = t('quick.progress_live_failed', { detail: state.job.error || `exit ${state.job.exitCode ?? '?'}` });
+          if (progPct) progPct.textContent = 'ERR';
+          setBar(100, 'bg-rose-500', false, 0, state.job.error || 'failed');
+          break;
+        case 'disconnected':
+          if (simBadge) {
+            simBadge.textContent = t('quick.status_disconnected');
+            simBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 whitespace-nowrap shrink-0';
+          }
+          if (progLabel) progLabel.textContent = t('quick.progress_disconnected');
+          if (progPct) progPct.textContent = 'OFF';
+          setBar(100, 'bg-rose-500', false, 0, t('quick.progress_disconnected'));
+          break;
+        case 'demo_running':
+          if (simBadge) {
+            simBadge.textContent = t('quick.status_running');
+            simBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 whitespace-nowrap shrink-0';
+          }
+          if (progLabel) progLabel.textContent = t('quick.status_running');
+          if (progPct) progPct.textContent = state.job.demoPct + '%';
+          setBar(state.job.demoPct, 'bg-[var(--accent)]', false, state.job.demoPct, null);
+          break;
+        case 'demo_done':
+          if (simBadge) {
+            simBadge.textContent = t('quick.status_done');
+            simBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0';
+          }
+          if (progLabel) progLabel.textContent = t('quick.status_done');
+          if (progPct) progPct.textContent = '100%';
+          setBar(100, 'bg-emerald-500', false, 100, null);
+          break;
+        default:
+          if (simBadge) {
+            simBadge.textContent = t('quick.status_idle');
+            simBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0';
+          }
+          if (progLabel) {
+            progLabel.textContent = (isRealMode && state.backendStatus !== 'connected')
+              ? t('quick.progress_blocked')
+              : t('quick.progress_ready');
+          }
+          if (progPct) progPct.textContent = isRealMode ? '--' : '0%';
+          setBar(0, 'bg-[var(--accent)]', false, 0, null);
+          break;
+      }
+    }
+
+    function refreshConnectedLabels() {
+      renderRuntimeStatus();
     }
 
     async function probeBackend(manual = false) {
       const base = window.HERETIC_STUDIO_BASE || '';
       const bootError = window.HERETIC_STUDIO_ERROR || '';
       if (!base) {
+        state.backendConnected = false;
         if (bootError) {
-          const dot = document.getElementById('titlebar-conn-dot');
-          if (dot) dot.className = 'w-1.5 h-1.5 rounded-full bg-rose-500';
-          const conn = document.getElementById('titlebar-conn-text');
-          if (conn) {
-            conn.removeAttribute('data-i18n');
-            conn.textContent = 'Backend error';
-          }
-          const env = document.getElementById('env-details');
-          if (env) env.textContent = bootError;
-          const banner = document.getElementById('mode-banner-text');
-          if (banner) {
-            banner.removeAttribute('data-i18n');
-            banner.textContent = `Backend startup failed: ${bootError}`;
-          }
+          state.backendStatus = 'boot_error';
+          state.backendError = bootError;
           const log = document.getElementById('log-console');
           if (log && !log.textContent.includes(bootError)) {
-            log.textContent += `\n[ERROR] Backend startup failed: ${bootError}`;
-            log.scrollTop = log.scrollHeight;
+            appendLogLine(`[ERROR] Backend startup failed: ${bootError}`);
           }
           if (manual) showToast(bootError);
-        } else if (manual) {
-          showToast('Launch the desktop shell for the 127.0.0.1 backend');
+        } else {
+          state.backendStatus = 'preview';
+          if (manual) showToast('Launch the desktop shell for the 127.0.0.1 backend');
         }
+        renderRuntimeStatus();
         return;
       }
       try {
@@ -825,13 +1096,20 @@ const APP_VERSION = '0.3.1';
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const d = await r.json();
         state.backendConnected = true;
+        state.backendStatus = 'connected';
+        state.backendError = '';
         state.accelerator = d.accelerator || 'n/a';
-        document.getElementById('titlebar-conn-dot').className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
-        refreshConnectedLabels();
-        document.getElementById('env-details').textContent = `Python ${d.python_version} | PyTorch: ${d.torch_version || 'N/A'} | ${d.accelerator}`;
+        state.hereticCliAvailable = Boolean(d.heretic_cli_available);
+        const cliLabel = state.hereticCliAvailable ? 'heretic CLI ready' : 'heretic CLI not installed (dry-run available)';
+        document.getElementById('env-details').textContent = `Python ${d.python_version} | PyTorch: ${d.torch_version || 'N/A'} | ${d.accelerator} | ${cliLabel}`;
+        if (manual) showToast(t('app.mode_connected', { accel: state.accelerator }));
       } catch (e) {
         state.backendConnected = false;
+        state.backendStatus = 'disconnected';
+        state.backendError = e && e.message ? e.message : 'Connection failed';
+        if (manual) showToast(t('quick.banner_disconnected'));
       }
+      renderRuntimeStatus();
     }
 
     async function checkUpdates() {
@@ -1141,24 +1419,320 @@ const APP_VERSION = '0.3.1';
       renderOfflineIcons();
     }
 
-    function runSim() {
+    function buildConfigPayload() {
+      return {
+        model: state.model.trim(),
+        preset: state.presetId,
+        quantization: state.quantBnb4 ? 'bnb_4bit' : 'none',
+        batch_size: Math.max(0, Math.min(512, Number(state.batchSize) || 0)),
+        n_trials: Math.max(1, Math.min(2000, Number(state.nTrials) || 100)),
+        modifier: state.modifier,
+        scorers: Array.from(state.activeScorers),
+        kernel_strength: Math.max(0.1, Math.min(2.0, Number(state.kernelStrength) || 0.85)),
+        norm_preservation: true,
+        system_prompt: state.systemPrompt.trim()
+      };
+    }
+
+    function validateConfigForRun() {
+      if (!validateModelInput()) {
+        showToast('Invalid model ID or path.');
+        return null;
+      }
+      const payload = buildConfigPayload();
+      const allowedModifiers = ['ARA', 'Abliteration'];
+      const allowedScorers = new Set(SCORERS.map(s => s.id));
+      if (!allowedModifiers.includes(payload.modifier)) {
+        showToast('Invalid modifier selection.');
+        return null;
+      }
+      if (!payload.scorers.length || !payload.scorers.every(s => allowedScorers.has(s))) {
+        showToast('Select at least one valid scorer.');
+        return null;
+      }
+      if (!Number.isFinite(payload.n_trials) || payload.n_trials < 1 || payload.n_trials > 2000) {
+        showToast('Optuna trials must be between 1 and 2000.');
+        return null;
+      }
+      return payload;
+    }
+
+    function stopJobStreams() {
+      if (jobPollTimer) {
+        clearInterval(jobPollTimer);
+        jobPollTimer = null;
+      }
+      if (sseAbortController) {
+        try { sseAbortController.abort(); } catch (e) {}
+        sseAbortController = null;
+      }
+      pollFailStreak = 0;
+    }
+
+    function applyJobStatusSnapshot(data) {
+      if (!data || !data.job_id) return;
+      if (state.job.id && data.job_id !== state.job.id) return;
+      state.job.id = data.job_id;
+      state.job.status = data.status || state.job.status;
+      state.job.exitCode = data.exit_code ?? state.job.exitCode;
+      state.job.error = data.error || '';
+      if (typeof data.log_count === 'number' && data.log_count > state.job.logCount) {
+        state.job.logCount = data.log_count;
+      }
+      if (['completed', 'failed', 'cancelled'].includes(state.job.status)) {
+        if (jobPollTimer) {
+          clearInterval(jobPollTimer);
+          jobPollTimer = null;
+        }
+      }
+      renderRuntimeStatus();
+    }
+
+    async function streamJobLogs(jobId) {
+      const base = window.HERETIC_STUDIO_BASE || '';
+      if (!base || !window.HERETIC_STUDIO_TOKEN) return;
+      const controller = new AbortController();
+      sseAbortController = controller;
+      try {
+        // Bearer auth strictly in Authorization header — NEVER in URL query parameters
+        const resp = await fetch(`${base}/api/jobs/${encodeURIComponent(jobId)}/logs`, {
+          method: 'GET',
+          headers: { ...authHeaders(), 'Accept': 'text/event-stream' },
+          signal: controller.signal
+        });
+        if (!resp.ok || !resp.body) {
+          throw new Error(`SSE HTTP ${resp.status}`);
+        }
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let currentEvent = 'message';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            currentEvent = 'message';
+            const dataLines = [];
+            for (const rawLine of frame.split(/\r?\n/)) {
+              if (rawLine.startsWith('event:')) {
+                currentEvent = rawLine.slice(6).trim();
+              } else if (rawLine.startsWith('data:')) {
+                dataLines.push(rawLine.slice(5).replace(/^ /, ''));
+              }
+            }
+            const payload = dataLines.join('\n');
+            if (currentEvent === 'done') {
+              if (['completed', 'failed', 'cancelled'].includes(payload)) {
+                state.job.status = payload;
+                renderRuntimeStatus();
+              }
+              await fetchJobStatusOnce(jobId);
+              return;
+            }
+            if (payload) {
+              state.job.logCount += 1;
+              appendLogLine(payload);
+              renderRuntimeStatus();
+            }
+          }
+        }
+        await fetchJobStatusOnce(jobId);
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        if (state.job.status === 'running' || state.job.status === 'starting') {
+          appendLogLine(`[WARN] Log stream interrupted: ${e && e.message ? e.message : 'disconnected'}`);
+          await fetchJobStatusOnce(jobId);
+        }
+      }
+    }
+
+    async function fetchJobStatusOnce(jobId) {
+      const base = window.HERETIC_STUDIO_BASE || '';
+      if (!base || !window.HERETIC_STUDIO_TOKEN) return;
+      try {
+        const resp = await fetch(`${base}/api/jobs/${encodeURIComponent(jobId)}`, {
+          method: 'GET',
+          headers: authHeaders()
+        });
+        if (!resp.ok) {
+          if (resp.status === 401) {
+            state.job.status = 'failed';
+            state.job.error = 'Unauthorized (HTTP 401)';
+            stopJobStreams();
+            renderRuntimeStatus();
+          }
+          return;
+        }
+        pollFailStreak = 0;
+        const data = await resp.json();
+        applyJobStatusSnapshot(data);
+      } catch (e) {
+        pollFailStreak += 1;
+        if (pollFailStreak >= 3) {
+          state.backendConnected = false;
+          state.backendStatus = 'disconnected';
+          if (state.job.status === 'running' || state.job.status === 'starting') {
+            state.job.status = 'disconnected';
+            state.job.error = 'Backend connection lost.';
+          }
+          stopJobStreams();
+          appendLogLine('[ERROR] Lost connection to local backend while polling job status.');
+          renderRuntimeStatus();
+        }
+      }
+    }
+
+    async function startRealJob(dryRun) {
+      if (state.backendStatus !== 'connected' || !window.HERETIC_STUDIO_BASE || !window.HERETIC_STUDIO_TOKEN) {
+        showToast(t('quick.progress_blocked'));
+        renderRuntimeStatus();
+        return;
+      }
+      const config = validateConfigForRun();
+      if (!config) return;
+
+      if (!dryRun) {
+        const proceed = window.confirm(
+          `Start real Heretic CLI execution for "${config.model}"?\nThis may download model weights or use GPU resources.`
+        );
+        if (!proceed) return;
+      }
+
+      clearInterval(simInterval);
+      stopJobStreams();
+      const mode = dryRun ? 'dry_run' : 'live';
+      state.job = { id: null, mode, status: 'starting', exitCode: null, error: '', logCount: 0, demoPct: 0 };
+      renderRuntimeStatus();
+
+      const base = window.HERETIC_STUDIO_BASE;
+      try {
+        const valResp = await fetch(`${base}/api/config/validate`, {
+          method: 'POST',
+          headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ config, raw_toml: buildToml() })
+        });
+        if (!valResp.ok) {
+          const errBody = await valResp.json().catch(() => ({}));
+          const detail = errBody.detail || `Validation HTTP ${valResp.status}`;
+          state.job.status = 'failed';
+          state.job.error = String(detail);
+          appendLogLine(`[ERROR] Config validation failed: ${state.job.error}`);
+          renderRuntimeStatus();
+          showToast(state.job.error);
+          return;
+        }
+        const valData = await valResp.json();
+        if (!valData.valid) {
+          state.job.status = 'failed';
+          state.job.error = (valData.warnings && valData.warnings[0]) || 'Invalid v2.x configuration.';
+          appendLogLine(`[ERROR] ${state.job.error}`);
+          renderRuntimeStatus();
+          showToast(state.job.error);
+          return;
+        }
+
+        const startResp = await fetch(`${base}/api/jobs/start`, {
+          method: 'POST',
+          headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ config, dry_run: dryRun })
+        });
+        const startData = await startResp.json().catch(() => ({}));
+        if (!startResp.ok) {
+          state.job.status = 'failed';
+          state.job.error = String(startData.detail || `Start HTTP ${startResp.status}`);
+          appendLogLine(`[ERROR] Could not start job: ${state.job.error}`);
+          renderRuntimeStatus();
+          showToast(state.job.error);
+          return;
+        }
+
+        state.job.id = startData.job_id;
+        state.job.status = startData.status || 'running';
+        state.job.exitCode = startData.exit_code ?? null;
+        state.job.error = startData.error || '';
+        state.job.logCount = startData.log_count || 0;
+        appendLogLine(`[JOB ${startData.job_id}] Started (${mode}) status=${state.job.status}`);
+        renderRuntimeStatus();
+
+        void streamJobLogs(startData.job_id);
+        if (state.job.status === 'running') {
+          jobPollTimer = setInterval(() => {
+            void fetchJobStatusOnce(startData.job_id);
+          }, 1000);
+        } else if (state.job.status === 'failed' && state.job.error) {
+          showToast(state.job.error);
+        }
+      } catch (e) {
+        state.backendConnected = false;
+        state.backendStatus = 'disconnected';
+        state.job.status = 'disconnected';
+        state.job.error = e && e.message ? e.message : 'Network error';
+        appendLogLine(`[ERROR] Backend connection lost: ${state.job.error}`);
+        renderRuntimeStatus();
+        showToast(t('quick.progress_disconnected'));
+      }
+    }
+
+    async function cancelActiveJob() {
+      const jobId = state.job.id;
+      const base = window.HERETIC_STUDIO_BASE || '';
+      if (!jobId || !base || !window.HERETIC_STUDIO_TOKEN) return;
+      try {
+        const resp = await fetch(`${base}/api/jobs/${encodeURIComponent(jobId)}/cancel`, {
+          method: 'POST',
+          headers: authHeaders()
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          showToast(String(data.detail || `Cancel HTTP ${resp.status}`));
+          return;
+        }
+        stopJobStreams();
+        state.job.status = data.status || 'cancelled';
+        state.job.exitCode = data.exit_code ?? state.job.exitCode;
+        state.job.error = '';
+        appendLogLine(`[JOB ${jobId}] Cancelled by user.`);
+        renderRuntimeStatus();
+        showToast(t('quick.status_job_cancelled'));
+      } catch (e) {
+        state.backendConnected = false;
+        state.backendStatus = 'disconnected';
+        state.job.status = 'disconnected';
+        stopJobStreams();
+        renderRuntimeStatus();
+        showToast(t('quick.progress_disconnected'));
+      }
+    }
+
+    function runDemoSim() {
       if (!validateModelInput()) return;
       clearInterval(simInterval);
-      let p = 0;
-      const badge = document.getElementById('sim-status-badge');
-      badge.textContent = t('quick.status_running');
+      stopJobStreams();
+      state.job = { id: null, mode: 'demo', status: 'demo_running', exitCode: null, error: '', logCount: 0, demoPct: 0 };
+      renderRuntimeStatus();
       simInterval = setInterval(() => {
-        p = Math.min(100, p + 25);
-        document.getElementById('sim-progress-bar').style.width = p + '%';
-        document.getElementById('sim-progress-pct').textContent = p + '%';
-        document.getElementById('sim-progressbar').setAttribute('aria-valuenow', String(p));
-        if (p >= 100) {
+        state.job.demoPct = Math.min(100, state.job.demoPct + 25);
+        if (state.job.demoPct >= 100) {
           clearInterval(simInterval);
-          badge.textContent = t('quick.status_done');
+          state.job.status = 'demo_done';
           generateDemoTrials();
           showToast(t('quick.status_done'));
         }
+        renderRuntimeStatus();
       }, 180);
+    }
+
+    function runSim() {
+      if (state.runMode === 'demo') {
+        runDemoSim();
+      } else if (state.runMode === 'live') {
+        void startRealJob(false);
+      } else {
+        void startRealJob(true);
+      }
     }
 
     function bindEvents() {
@@ -1210,7 +1784,16 @@ const APP_VERSION = '0.3.1';
       document.getElementById('kernel-slider').addEventListener('input', e => { state.kernelStrength = Number(e.target.value); syncAll(); });
       document.getElementById('sys-prompt-input').addEventListener('input', e => { state.systemPrompt = e.target.value; syncAll(); });
 
+      const runModeSel = document.getElementById('run-mode-select');
+      if (runModeSel) {
+        runModeSel.addEventListener('change', e => {
+          state.runMode = e.target.value;
+          renderRuntimeStatus();
+        });
+      }
       document.getElementById('run-sim-btn').addEventListener('click', runSim);
+      const cancelBtn = document.getElementById('cancel-job-btn');
+      if (cancelBtn) cancelBtn.addEventListener('click', () => { void cancelActiveJob(); });
       document.getElementById('quick-copy-cmd').addEventListener('click', () => copyText(buildCliCommand(), 'CLI'));
       document.getElementById('copy-toml-btn').addEventListener('click', () => copyText(buildToml(), 'config.toml'));
       document.getElementById('copy-cli-btn').addEventListener('click', () => copyText(buildCliCommand(), 'CLI'));
@@ -1218,9 +1801,12 @@ const APP_VERSION = '0.3.1';
       document.getElementById('download-manifest-btn').addEventListener('click', () => downloadFile('reproduce.json', buildManifest(), 'application/json'));
       document.getElementById('reroll-trials-btn').addEventListener('click', () => { generateDemoTrials(); syncAll(); });
       document.getElementById('dryrun-btn').addEventListener('click', () => {
-        const box = document.getElementById('log-console');
-        box.textContent += `\n[DRY-RUN] model=${state.model} | modifier=${state.modifier} | n_trials=${state.nTrials}`;
-        box.scrollTop = box.scrollHeight;
+        if (state.backendStatus === 'connected') {
+          void startRealJob(true);
+        } else {
+          showToast(t('quick.progress_blocked'));
+          appendLogLine('[BLOCKED] ' + t('quick.progress_blocked'));
+        }
       });
       document.getElementById('clear-logs-btn').addEventListener('click', () => { document.getElementById('log-console').textContent = ''; });
       document.getElementById('check-updates-btn').addEventListener('click', checkUpdates);
@@ -1229,6 +1815,7 @@ const APP_VERSION = '0.3.1';
       if (mqlDark && mqlDark.addEventListener) {
         mqlDark.addEventListener('change', () => { if (state.themePref === 'system') syncAll(); });
       }
+      window.addEventListener('beforeunload', stopJobStreams);
     }
 
     loadPrefs();

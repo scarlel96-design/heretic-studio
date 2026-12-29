@@ -189,9 +189,69 @@ class TestBackendAPI(unittest.TestCase):
         }
         resp = self.client.post("/api/jobs/start", json=payload, headers=AUTH_HEADERS)
         self.assertEqual(resp.status_code, 200)
-        logs_resp = self.client.get(f"/api/jobs/{resp.json()['job_id']}/logs", headers=AUTH_HEADERS)
+        job_id = resp.json()["job_id"]
+        logs_resp = self.client.get(f"/api/jobs/{job_id}/logs", headers=AUTH_HEADERS)
+        self.assertEqual(logs_resp.status_code, 200)
         self.assertNotIn("hf_SecretLeakToken1234567890", logs_resp.text)
         self.assertIn("hf_[REDACTED]", logs_resp.text)
+        self.assertIn("event: done\ndata: completed", logs_resp.text)
+        status_resp = self.client.get(f"/api/jobs/{job_id}", headers=AUTH_HEADERS)
+        self.assertEqual(status_resp.status_code, 200)
+        self.assertEqual(status_resp.json()["status"], "completed")
+        self.assertEqual(status_resp.json()["exit_code"], 0)
+        # Cancelling an already-completed job must return immediately without lock deadlock
+        cancel_done = self.client.post(f"/api/jobs/{job_id}/cancel", headers=AUTH_HEADERS)
+        self.assertEqual(cancel_done.status_code, 200)
+        self.assertEqual(cancel_done.json()["status"], "completed")
+
+    def test_jobs_endpoints_require_auth_and_distinguish_cancel_vs_failure(self) -> None:
+        from backend.runner import JobManager
+
+        sample_payload = {
+            "config": {
+                "model": "Qwen/Qwen3-4B-Instruct-2507",
+                "preset": "default",
+                "quantization": "none",
+                "batch_size": 0,
+                "n_trials": 20,
+                "modifier": "ARA",
+                "scorers": ["BERTClassifier", "KLDivergence"],
+            },
+            "dry_run": True,
+        }
+        # Unauthenticated requests must be rejected on all job endpoints
+        self.assertEqual(self.client.post("/api/jobs/start", json=sample_payload).status_code, 401)
+        self.assertEqual(self.client.get("/api/jobs/nonexistent").status_code, 401)
+        self.assertEqual(self.client.post("/api/jobs/nonexistent/cancel").status_code, 401)
+        self.assertEqual(self.client.get("/api/jobs/nonexistent/logs").status_code, 401)
+
+        # Missing CLI on live run must fail cleanly (not hang, not cancelled)
+        with patch("backend.runner.shutil.which", return_value=None):
+            live_resp = self.client.post(
+                "/api/jobs/start",
+                json={**sample_payload, "dry_run": False},
+                headers=AUTH_HEADERS,
+            )
+            self.assertEqual(live_resp.status_code, 200)
+            body = live_resp.json()
+            self.assertEqual(body["status"], "failed")
+            self.assertEqual(body["exit_code"], 127)
+            self.assertIn("heretic", body["error"])
+
+        # Active subprocess cancellation must record status='cancelled' and clean up
+        mgr = JobManager()
+        sleep_argv = [sys.executable, "-c", "import time; print('tick', flush=True); time.sleep(30)"]
+        with patch("backend.runner.shutil.which", return_value=sys.executable), patch(
+            "backend.runner.build_argv", return_value=sleep_argv
+        ):
+            cfg = HereticConfigRequest(**sample_payload["config"])
+            started = mgr.start_job(cfg, dry_run=False)
+            self.assertEqual(started.status, "running")
+            cancelled = mgr.cancel_job(started.job_id)
+            self.assertEqual(cancelled.status, "cancelled")
+            self.assertIsNotNone(cancelled.finished_at)
+            stream_text = "".join(mgr.stream_logs(started.job_id))
+            self.assertIn("event: done\ndata: cancelled", stream_text)
 
     def test_manifest_save_and_load_with_auth(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -3,7 +3,9 @@
     "name": "Heretic Studio",
     "version_label": "v{version}",
     "mode_preview": "スタンドアロンプレビュー",
-    "mode_connected": "バックエンド接続済み ({accel})"
+    "mode_connected": "バックエンド接続済み ({accel})",
+    "mode_error": "バックエンドエラー",
+    "mode_disconnected": "バックエンド切断"
   },
   "window": {
     "minimize": "最小化",
@@ -35,7 +37,10 @@
     "config_sub": "Heretic v2.x config.toml 生成と実行ログ表示。",
     "ecosystem_title": "エコシステムと更新",
     "ecosystem_sub": "バージョン確認、ローカルバックエンド状態、標準仕様。",
-    "run_sim": "シミュレーション実行"
+    "run_sim": "シミュレーション実行",
+    "run_job": "Dry-Run 実行",
+    "run_live": "実実行",
+    "cancel_job": "ジョブをキャンセル"
   },
   "theme": {
     "light": "ライト",
@@ -52,7 +57,9 @@
     "branch": "ブランチ",
     "privacy_blur": "プライバシーぼかし",
     "status_preview": "プレビュー",
-    "status_connected": "接続済み"
+    "status_connected": "接続済み",
+    "status_error": "エラー",
+    "status_disconnected": "切断"
   },
   "quick": {
     "banner_preview": "現在はスタンドアロンプレビューです。ローカルで gui/desktop.py を起動すると heretic CLI と SSE ログに接続できます。",
@@ -77,7 +84,25 @@
     "btn_view_cli": "CLI / ログ",
     "btn_copy_cmd": "コマンドコピー",
     "compat_title": "Heretic v2.x 互換性ガード",
-    "compat_body": "Heretic v1.x の設定キーは v2.x と互換性がありません。v2.x スキーマ準拠の TOML のみ生成します。"
+    "compat_body": "Heretic v1.x の設定キーは v2.x と互換性がありません。v2.x スキーマ準拠の TOML のみ生成します。",
+    "banner_connected": "ローカルバックエンドに接続しました ({accel})。安全な Dry-Run、Heretic 実実行、ライブ SSE ログが利用できます。",
+    "banner_error": "ローカルバックエンドの起動に失敗しました: {error}",
+    "banner_disconnected": "ローカルバックエンドとの接続が切断されました。接続を確認するかアプリを再起動してください。",
+    "status_starting": "開始中...",
+    "status_job_running": "実行中 ({mode})",
+    "status_job_completed": "完了 ({mode})",
+    "status_job_failed": "失敗 ({mode})",
+    "status_job_cancelled": "ユーザーによりキャンセル",
+    "status_disconnected": "切断",
+    "progress_live_running": "バックエンドジョブ実行中 (ログ {count}件・進捗不明)",
+    "progress_live_done": "ジョブ完了 (終了コード {code})",
+    "progress_live_failed": "ジョブ失敗: {detail}",
+    "progress_live_cancelled": "ユーザー要求によりキャンセルされました",
+    "progress_disconnected": "実行中にバックエンド接続が切断されました",
+    "progress_blocked": "バックエンド未接続のため実実行はブロックされました",
+    "mode_dry_run": "Dry-Run",
+    "mode_live": "実CLI",
+    "mode_demo": "デモ"
   },
   "updates": {
     "title": "更新と上流同期",
@@ -135,6 +160,7 @@
     "fit_unknown": "サイズ不明",
     "est_label": "推定 {fp16} GB FP16 · {q4} GB 4ビット",
     "empty_results": "条件に一致するモデルがありません。",
-    "loading": "Hugging Face を検索中..."
+    "loading": "Hugging Face を検索中...",
+    "connected_ready": "バックエンド接続済み: 検索語またはフィルタ変更で Hugging Face ライブ検索を実行します。"
   }
 }

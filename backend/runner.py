@@ -39,7 +39,7 @@ class _JobState:
     )
     proc: subprocess.Popen[str] | None = None
     config_file: str | None = None
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    lock: threading.RLock = field(default_factory=threading.RLock)
 
 
 class JobManager:
@@ -119,6 +119,10 @@ class JobManager:
             self._cleanup_job_resources(job)
 
     def _run_subprocess(self, job: _JobState) -> None:
+        with job.lock:
+            if job.status == "cancelled":
+                self._cleanup_job_resources(job)
+                return
         env = os.environ.copy()
         if job.config_file:
             env["HERETIC_CONFIG_FILE"] = job.config_file
@@ -168,9 +172,14 @@ class JobManager:
         job = self._get_job(job_id)
         with job.lock:
             if job.status != "running":
-                return self._to_response(job)
-            job.status = "cancelled"
-            proc = job.proc
+                already_done = True
+                proc = None
+            else:
+                already_done = False
+                job.status = "cancelled"
+                proc = job.proc
+        if already_done:
+            return self._to_response(job)
         self._append_log(job, "[INFO] Cancellation requested by user.")
         if proc and proc.poll() is None:
             proc.terminate()

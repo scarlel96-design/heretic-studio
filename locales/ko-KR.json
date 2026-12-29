@@ -3,7 +3,9 @@
     "name": "Heretic Studio",
     "version_label": "v{version}",
     "mode_preview": "스탠드얼론 프리뷰",
-    "mode_connected": "백엔드 연결됨 ({accel})"
+    "mode_connected": "백엔드 연결됨 ({accel})",
+    "mode_error": "백엔드 오류",
+    "mode_disconnected": "백엔드 연결 끊김"
   },
   "window": {
     "minimize": "최소화",
@@ -35,7 +37,10 @@
     "config_sub": "Heretic v2.x config.toml 생성 및 실행 로그를 확인합니다.",
     "ecosystem_title": "생태계 및 업데이트",
     "ecosystem_sub": "버전 동기화, 로컬 백엔드 상태, 엔지니어링 표준을 확인합니다.",
-    "run_sim": "시뮬레이션 실행"
+    "run_sim": "시뮬레이션 실행",
+    "run_job": "Dry-Run 실행",
+    "run_live": "실제 실행",
+    "cancel_job": "작업 취소"
   },
   "theme": {
     "light": "라이트",
@@ -52,7 +57,9 @@
     "branch": "브랜치",
     "privacy_blur": "화면 보호 블러",
     "status_preview": "프리뷰",
-    "status_connected": "연결됨"
+    "status_connected": "연결됨",
+    "status_error": "오류",
+    "status_disconnected": "연결 끊김"
   },
   "quick": {
     "banner_preview": "현재 스탠드얼론 프리뷰 모드입니다. 로컬에서 gui/desktop.py를 실행하면 heretic CLI와 실시간 SSE 로그가 연결됩니다.",
@@ -77,7 +84,25 @@
     "btn_view_cli": "CLI / 로그 보기",
     "btn_copy_cmd": "명령 복사",
     "compat_title": "Heretic v2.x 호환성 가드",
-    "compat_body": "Heretic v1.x 설정 키는 v2.x와 호환되지 않습니다. 이 앱은 v2.x 플러그인 스키마 기준 TOML만 검증하고 생성합니다."
+    "compat_body": "Heretic v1.x 설정 키는 v2.x와 호환되지 않습니다. 이 앱은 v2.x 플러그인 스키마 기준 TOML만 검증하고 생성합니다.",
+    "banner_connected": "로컬 백엔드에 연결되었습니다 ({accel}). 안전한 Dry-Run, 실제 Heretic 실행 및 실시간 SSE 로그가 준비되었습니다.",
+    "banner_error": "로컬 백엔드 시작에 실패했습니다: {error}",
+    "banner_disconnected": "로컬 백엔드와 연결이 끊어졌습니다. 연결 확인을 누르거나 앱을 다시 시작하세요.",
+    "status_starting": "시작 중...",
+    "status_job_running": "실행 중 ({mode})",
+    "status_job_completed": "완료 ({mode})",
+    "status_job_failed": "오류 ({mode})",
+    "status_job_cancelled": "사용자 취소",
+    "status_disconnected": "연결 끊김",
+    "progress_live_running": "백엔드 작업 실행 중 (로그 {count}줄 · 진행률 미제공)",
+    "progress_live_done": "작업 완료 (종료 코드 {code})",
+    "progress_live_failed": "작업 오류: {detail}",
+    "progress_live_cancelled": "사용자 요청으로 작업이 취소되었습니다",
+    "progress_disconnected": "실행 중 백엔드 연결이 끊어졌습니다",
+    "progress_blocked": "백엔드가 연결되지 않아 실제 실행이 차단되었습니다",
+    "mode_dry_run": "Dry-Run",
+    "mode_live": "실제 CLI",
+    "mode_demo": "데모"
   },
   "updates": {
     "title": "업데이트 및 업스트림 동기화",
@@ -135,6 +160,7 @@
     "fit_unknown": "크기 미확인",
     "est_label": "추정 {fp16} GB FP16 · {q4} GB 4비트",
     "empty_results": "조건에 맞는 모델이 없습니다.",
-    "loading": "Hugging Face 검색 중..."
+    "loading": "Hugging Face 검색 중...",
+    "connected_ready": "백엔드 연결됨: 검색어를 입력하거나 필터를 바꾸면 실시간 Hugging Face 검색을 실행합니다."
   }
 }

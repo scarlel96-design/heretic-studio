@@ -3,7 +3,9 @@
     "name": "Heretic Studio",
     "version_label": "v{version}",
     "mode_preview": "Vista previa independiente",
-    "mode_connected": "Backend conectado ({accel})"
+    "mode_connected": "Backend conectado ({accel})",
+    "mode_error": "Error de backend",
+    "mode_disconnected": "Backend desconectado"
   },
   "window": {
     "minimize": "Minimizar",
@@ -35,7 +37,10 @@
     "config_sub": "Genera config.toml para Heretic v2.x y revisa los registros.",
     "ecosystem_title": "Ecosistema y actualizaciones",
     "ecosystem_sub": "Sincronización de versiones, estado local y estándares.",
-    "run_sim": "Ejecutar simulación"
+    "run_sim": "Ejecutar simulación",
+    "run_job": "Ejecutar Dry-Run",
+    "run_live": "Ejecutar Heretic",
+    "cancel_job": "Cancelar tarea"
   },
   "theme": {
     "light": "Claro",
@@ -52,7 +57,9 @@
     "branch": "Rama",
     "privacy_blur": "Desenfoque de privacidad",
     "status_preview": "Vista previa",
-    "status_connected": "Conectado"
+    "status_connected": "Conectado",
+    "status_error": "Error",
+    "status_disconnected": "Desconectado"
   },
   "quick": {
     "banner_preview": "Ejecutándose en modo de vista previa independiente. Inicia gui/desktop.py localmente para conectar la CLI heretic y los registros SSE en vivo.",
@@ -77,7 +84,25 @@
     "btn_view_cli": "CLI / Logs",
     "btn_copy_cmd": "Copiar comando",
     "compat_title": "Protección de compatibilidad Heretic v2.x",
-    "compat_body": "Las claves de configuración de Heretic v1.x no son compatibles con v2.x. Este estudio solo valida y genera TOML del esquema v2.x."
+    "compat_body": "Las claves de configuración de Heretic v1.x no son compatibles con v2.x. Este estudio solo valida y genera TOML del esquema v2.x.",
+    "banner_connected": "Conectado al backend local ({accel}). Dry-run seguro, ejecución real de Heretic y registros SSE en vivo listos.",
+    "banner_error": "Error al iniciar el backend local: {error}",
+    "banner_disconnected": "Se perdió la conexión con el backend local. Compruebe la conexión o reinicie la aplicación.",
+    "status_starting": "Iniciando...",
+    "status_job_running": "En ejecución ({mode})",
+    "status_job_completed": "Completado ({mode})",
+    "status_job_failed": "Error ({mode})",
+    "status_job_cancelled": "Cancelado por el usuario",
+    "status_disconnected": "Desconectado",
+    "progress_live_running": "Tarea en ejecución ({count} líneas de registro · progreso indeterminado)",
+    "progress_live_done": "Tarea completada (código {code})",
+    "progress_live_failed": "Error en la tarea: {detail}",
+    "progress_live_cancelled": "Tarea cancelada por el usuario",
+    "progress_disconnected": "Se perdió la conexión con el backend durante la ejecución",
+    "progress_blocked": "Backend no conectado — ejecución real bloqueada",
+    "mode_dry_run": "Dry-Run",
+    "mode_live": "CLI real",
+    "mode_demo": "Demo"
   },
   "updates": {
     "title": "Actualizaciones y sincronización",
@@ -135,6 +160,7 @@
     "fit_unknown": "Tamaño desconocido",
     "est_label": "Est. {fp16} GB FP16 · {q4} GB 4 bits",
     "empty_results": "Ningún modelo coincide con tu filtro.",
-    "loading": "Buscando en Hugging Face..."
+    "loading": "Buscando en Hugging Face...",
+    "connected_ready": "Backend conectado: escriba una consulta o cambie filtros para buscar en Hugging Face en vivo."
   }
 }

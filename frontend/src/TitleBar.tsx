@@ -43,7 +43,7 @@ export function TitleBar() {
           <path fill="#fff" d="M7 7h5v6.5h8V7h5v18h-5v-6.5h-8V25H7z" />
         </svg>
         <span className="titlebar-product">Heretic Studio</span>
-        <span className="titlebar-version">v0.3.1</span>
+        <span className="titlebar-version">v0.4.0-rc.1</span>
       </div>
       <div className="titlebar-controls" role="group" aria-label="Window controls">
         <button
